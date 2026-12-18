@@ -1,0 +1,318 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Blanket Run Backend - Serverless donation and volunteer pickup coordination API
+
+Parameters:
+  StageName:
+    Type: String
+    Default: Prod
+    Description: API Gateway deployment stage name
+  AllowedOrigin:
+    Type: String
+    Default: '*'
+    Description: CORS Access-Control-Allow-Origin value
+  ClaimTtlSeconds:
+    Type: Number
+    Default: 900
+    Description: Volunteer pickup claim lease duration in seconds (default 15 minutes)
+  LogLevel:
+    Type: String
+    Default: INFO
+    AllowedValues:
+      - DEBUG
+      - INFO
+      - WARN
+      - ERROR
+    Description: Application log level
+
+Globals:
+  Function:
+    Runtime: java17
+    Architectures:
+      - x86_64
+    CodeUri: .
+    MemorySize: 512
+    Timeout: 60
+    AutoPublishAlias: live
+    SnapStart:
+      ApplyOn: PublishedVersions
+    Environment:
+      Variables:
+        PICKUPS_TABLE: !Ref PickupsTable
+        SHELTER_REQUESTS_TABLE: !Ref ShelterRequestsTable
+        DONATIONS_TABLE: !Ref DonationsTable
+        CLAIM_TTL_SECONDS: !Ref ClaimTtlSeconds
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+        LOG_LEVEL: !Ref LogLevel
+        DYNAMODB_ENDPOINT: ''
+
+Resources:
+  BlanketRunApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: blanket-run-api
+      StageName: !Ref StageName
+      Cors:
+        AllowMethods: "'GET,POST,PUT,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: !Sub "'${AllowedOrigin}'"
+
+  # =====================================================
+  # DynamoDB Tables (On-Demand / PAY_PER_REQUEST)
+  # =====================================================
+  PickupsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-pickups'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pickupId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pickupId
+          KeyType: HASH
+
+  ShelterRequestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-shelter-requests'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  DonationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-donations'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: donationId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: donationId
+          KeyType: HASH
+
+  # =====================================================
+  # Lambda Functions & Log Groups
+  # =====================================================
+  GetPickupsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.GetPickupsHandler::handleRequest
+      Description: List available and expired-claim pickups
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref PickupsTable
+      Events:
+        GetPickups:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /pickups
+            Method: GET
+
+  GetPickupsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${GetPickupsFunction}'
+      RetentionInDays: 14
+
+  ClaimFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.ClaimHandler::handleRequest
+      Description: Atomically claim an available or expired pickup
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+                - dynamodb:GetItem
+              Resource: !GetAtt PickupsTable.Arn
+      Events:
+        ClaimPickup:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /claim
+            Method: POST
+
+  ClaimLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ClaimFunction}'
+      RetentionInDays: 14
+
+  ConfirmPickupFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.ConfirmPickupHandler::handleRequest
+      Description: Confirm a claimed pickup before lease expiry
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+                - dynamodb:GetItem
+              Resource: !GetAtt PickupsTable.Arn
+      Events:
+        ConfirmPickup:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /confirm-pickup
+            Method: POST
+
+  ConfirmPickupLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ConfirmPickupFunction}'
+      RetentionInDays: 14
+
+  ReleaseFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.ReleaseHandler::handleRequest
+      Description: Release a claimed pickup back to AVAILABLE
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+                - dynamodb:GetItem
+              Resource: !GetAtt PickupsTable.Arn
+      Events:
+        ReleasePickup:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /release
+            Method: POST
+
+  ReleaseLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ReleaseFunction}'
+      RetentionInDays: 14
+
+  GetShelterRequestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.GetShelterRequestsHandler::handleRequest
+      Description: List shelter requests with optional status filter
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ShelterRequestsTable
+      Events:
+        GetShelterRequests:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /shelter-requests
+            Method: GET
+
+  GetShelterRequestsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${GetShelterRequestsFunction}'
+      RetentionInDays: 14
+
+  CreateShelterRequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.CreateShelterRequestHandler::handleRequest
+      Description: Create a new shelter supply request
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt ShelterRequestsTable.Arn
+      Events:
+        CreateShelterRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /shelter-requests
+            Method: POST
+
+  CreateShelterRequestLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${CreateShelterRequestFunction}'
+      RetentionInDays: 14
+
+  UpdateShelterRequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.UpdateShelterRequestHandler::handleRequest
+      Description: Partially update an existing shelter request
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+                - dynamodb:GetItem
+              Resource: !GetAtt ShelterRequestsTable.Arn
+      Events:
+        UpdateShelterRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /shelter-requests/{id}
+            Method: PUT
+
+  UpdateShelterRequestLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${UpdateShelterRequestFunction}'
+      RetentionInDays: 14
+
+  DonateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.DonateHandler::handleRequest
+      Description: Record a mock monetary donation
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt DonationsTable.Arn
+      Events:
+        Donate:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /donate
+            Method: POST
+
+  DonateLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${DonateFunction}'
+      RetentionInDays: 14
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the Blanket Run REST API
+    Value: !Sub 'https://${BlanketRunApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}'
+  PickupsTableName:
+    Description: DynamoDB table name for Pickups
+    Value: !Ref PickupsTable
+  ShelterRequestsTableName:
+    Description: DynamoDB table name for ShelterRequests
+    Value: !Ref ShelterRequestsTable
+  DonationsTableName:
+    Description: DynamoDB table name for Donations
+    Value: !Ref DonationsTable
