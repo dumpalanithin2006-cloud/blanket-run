@@ -1,0 +1,328 @@
+{
+  "info": {
+    "_postman_id": "8e31b2c1-3d7a-4b4e-9e6a-0f8c1d4b9c11",
+    "name": "Blanket Run Backend API",
+    "description": "Hackathon backend API collection for Blanket Run (pickups, volunteer claims, shelter requests, and mock donations).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000",
+      "type": "string"
+    },
+    {
+      "key": "pickupId",
+      "value": "pickup-001",
+      "type": "string"
+    },
+    {
+      "key": "volunteerName",
+      "value": "Alex Rivera",
+      "type": "string"
+    },
+    {
+      "key": "shelterRequestId",
+      "value": "sr-001",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Get Available Pickups",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/pickups",
+          "host": ["{{baseUrl}}"],
+          "path": ["pickups"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Response has data array', function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.data).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Claim Pickup",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"pickupId\": \"{{pickupId}}\",\n  \"volunteerName\": \"{{volunteerName}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/claim",
+          "host": ["{{baseUrl}}"],
+          "path": ["claim"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Claimed response shape is valid', function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.data.status).to.eql('CLAIMED');",
+              "    pm.expect(json.data.claimExpiresAt).to.be.a('number');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Release Pickup",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"pickupId\": \"{{pickupId}}\",\n  \"volunteerName\": \"{{volunteerName}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/release",
+          "host": ["{{baseUrl}}"],
+          "path": ["release"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Released status is AVAILABLE', function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.data.status).to.eql('AVAILABLE');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Confirm Pickup (Claim First)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"pickupId\": \"pickup-002\",\n  \"volunteerName\": \"{{volunteerName}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/confirm-pickup",
+          "host": ["{{baseUrl}}"],
+          "path": ["confirm-pickup"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200 (if claimed first)', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Confirmed status is CONFIRMED', function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.data.status).to.eql('CONFIRMED');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Get Shelter Requests",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/shelter-requests?status=OPEN",
+          "host": ["{{baseUrl}}"],
+          "path": ["shelter-requests"],
+          "query": [
+            {
+              "key": "status",
+              "value": "OPEN"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Response has data array', function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.data).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Create Shelter Request",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"shelterName\": \"Mercy Winter Shelter\",\n  \"itemNeeded\": \"Fleece Blankets\",\n  \"quantity\": 25,\n  \"urgency\": \"HIGH\",\n  \"notes\": \"Drop off at main entrance before 9 PM\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/shelter-requests",
+          "host": ["{{baseUrl}}"],
+          "path": ["shelter-requests"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 201', function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "pm.test('Shelter request created as OPEN', function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.data.status).to.eql('OPEN');",
+              "    pm.expect(json.data.id).to.be.a('string');",
+              "    pm.collectionVariables.set('shelterRequestId', json.data.id);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Update Shelter Request",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"quantity\": 30,\n  \"status\": \"FULFILLED\",\n  \"notes\": \"All blankets delivered\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/shelter-requests/{{shelterRequestId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["shelter-requests", "{{shelterRequestId}}"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Shelter request updated to FULFILLED', function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.data.status).to.eql('FULFILLED');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Mock Donate",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": 25.50,\n  \"donorName\": \"Jordan Lee\",\n  \"message\": \"Keep everyone warm!\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/donate",
+          "host": ["{{baseUrl}}"],
+          "path": ["donate"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 201', function () {",
+              "    pm.response.to.have.status(201);",
+              "});",
+              "pm.test('Mock donation recorded', function () {",
+              "    var json = pm.response.json();",
+              "    pm.expect(json.data.currency).to.eql('USD');",
+              "    pm.expect(json.data.message).to.eql('Thank you! (mock donation recorded)');",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

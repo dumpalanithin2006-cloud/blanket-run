@@ -22,3 +22,17 @@
 # virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 replay_pid*
+# AWS SAM build files
+blanket-run-backend/.aws-sam/
+
+# Maven build output
+blanket-run-backend/target/
+
+# Local environment configuration
+blanket-run-backend/env.json
+
+# Debug logs
+blanket-run-backend/sam-build-log.txt
+
+# Postman environment files
+blanket-run-backend/postman/*environment.json
