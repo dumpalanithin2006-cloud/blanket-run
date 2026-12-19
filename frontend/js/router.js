@@ -7,6 +7,7 @@
 import { icons, illustrations } from "./icons.js";
 
 const ROUTE_TITLES = {
+  login: "Sign In",
   home: "Home",
   donor: "Donate Winter Gear",
   shelter: "Shelter Requests",
@@ -19,6 +20,8 @@ const ROUTE_TITLES = {
 let routesMap = {};
 let viewportEl = null;
 let titleEl = null;
+let authCheckFn = null;
+let onRedirectFn = null;
 let activeCleanup = null;
 let currentRoute = "home";
 const routeListeners = new Set();
@@ -74,7 +77,22 @@ export async function renderRoute() {
     activeCleanup = null;
   }
 
-  const route = parseHash();
+  let route = parseHash();
+  if (typeof authCheckFn === "function") {
+    const allowed = authCheckFn(route);
+    if (!allowed) {
+      if (typeof onRedirectFn === "function" && route !== "login") {
+        onRedirectFn(route);
+      }
+      route = "login";
+      if (window.location.hash !== "#/login") {
+        window.location.replace("#/login");
+      }
+    } else if (route === "login") {
+      route = "home";
+      window.location.replace("#/home");
+    }
+  }
   currentRoute = route;
   const pageTitle = ROUTE_TITLES[route] || "Page Not Found";
 
@@ -117,13 +135,16 @@ export async function renderRoute() {
   }
 }
 
-export function initRouter({ routes, viewport, pageTitleEl }) {
+export function initRouter({ routes, viewport, pageTitleEl, canActivate, onAuthRequired }) {
   routesMap = routes || {};
   viewportEl = viewport;
   titleEl = pageTitleEl;
+  authCheckFn = canActivate || null;
+  onRedirectFn = onAuthRequired || null;
 
   if (!window.location.hash) {
-    window.location.replace("#/home");
+    const initial = typeof authCheckFn === "function" && !authCheckFn("home") ? "#/login" : "#/home";
+    window.location.replace(initial);
   }
 
   window.addEventListener("hashchange", renderRoute);

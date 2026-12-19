@@ -4,6 +4,7 @@
 
 import * as api from "../api.js";
 import * as store from "../store.js";
+import { navigate } from "../router.js";
 import { icons } from "../icons.js";
 import { toast } from "../ui.js";
 import { escapeHtml } from "../utils.js";
@@ -36,8 +37,27 @@ export function mount(container) {
     };
     const isMock = api.isMockMode();
 
+    const auth = state.authSession;
+    const displayUserName = auth?.name || vol.volunteerName;
+
     container.innerHTML = `
       <div class="flex-col gap-6" style="max-width:960px;margin:0 auto;">
+        <!-- Signed-in Session Card -->
+        <article class="card flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <span class="badge badge-success">${icons.lock(13)}<span>Signed In</span></span>
+            <h2 class="heading-md mt-2">${escapeHtml(displayUserName)}</h2>
+            <p class="text-xs text-muted mt-1">
+              Role: <strong style="text-transform:capitalize;">${escapeHtml(state.role)}</strong>
+              ${auth?.phone ? ` • ${escapeHtml(auth.phone)}` : auth?.email ? ` • ${escapeHtml(auth.email)}` : ""}
+            </p>
+          </div>
+          <button type="button" class="btn btn-danger btn-sm" data-logout-btn>
+            ${icons.logOut(16)}
+            <span>Log Out</span>
+          </button>
+        </article>
+
         <!-- Role Switcher -->
         <article class="card">
           <h2 class="heading-lg mb-1">Active Role</h2>
@@ -179,6 +199,13 @@ export function mount(container) {
   let selectedVehicle = (store.getState().volunteerProfile && store.getState().volunteerProfile.vehicleType) || "Car";
 
   async function onClick(e) {
+    if (e.target.closest("[data-logout-btn]")) {
+      store.logoutUser();
+      toast({ title: "Signed out", message: "Please log in to continue.", type: "info" });
+      navigate("login");
+      return;
+    }
+
     const roleBtn = e.target.closest("[data-set-role]");
     if (roleBtn) {
       store.setRole(roleBtn.dataset.setRole);

@@ -8,12 +8,6 @@
 import * as api from "../api.js";
 import * as store from "../store.js";
 import { icons, illustrations } from "../icons.js";
-import {
-  createInteractiveMap,
-  haversineKm,
-  locatePointsNearUser,
-  renderLocationGate
-} from "../map.js";
 import { toast, openModal, openSheet, emptyState, skeletonCards, setupPullToRefresh } from "../ui.js";
 import {
   escapeHtml,
@@ -408,79 +402,6 @@ export function mount(container) {
     `;
   }
 
-  function buildRouteLinks(bundle, state) {
-    const uLoc = state?.userLocation;
-    const allPoints = state?.stats?.collectionPoints || [];
-    const allReqs = state?.requests || [];
-    const matchedHub = allPoints.find(
-      (cp) => cp.id === bundle.collectionPointId || cp.name === bundle.collectionPoint
-    );
-    const matchedReq = allReqs.find((r) => r.requestId === bundle.requestId);
-
-    const located =
-      uLoc?.status === "granted"
-        ? locatePointsNearUser({
-            collectionPoints: matchedHub ? [matchedHub] : [],
-            requests: matchedReq ? [matchedReq] : [],
-            bundles: [bundle],
-            userLocation: uLoc
-          })
-        : {
-            collectionPoints: matchedHub ? [matchedHub] : [],
-            requests: matchedReq ? [matchedReq] : [],
-            bundles: [bundle]
-          };
-
-    const hubPt = located.collectionPoints[0] || null;
-    const reqPt = located.requests[0] || null;
-    const bundlePt = located.bundles[0] || bundle;
-
-    const pickupLat = bundlePt.lat ?? hubPt?.lat;
-    const pickupLng = bundlePt.lng ?? hubPt?.lng;
-    const dropLat = reqPt?.lat ?? null;
-    const dropLng = reqPt?.lng ?? null;
-
-    const pickupTarget =
-      pickupLat != null && pickupLng != null
-        ? `${pickupLat},${pickupLng}`
-        : bundle.collectionPoint || "Collection Hub";
-    const dropTarget =
-      dropLat != null && dropLng != null
-        ? `${dropLat},${dropLng}`
-        : reqPt?.location || bundle.shelterLocation || bundle.shelterName || "Shelter";
-
-    const encPickup = encodeURIComponent(pickupTarget);
-    const encDrop = encodeURIComponent(dropTarget);
-    const hasUserGps = uLoc?.status === "granted" && uLoc.lat != null && uLoc.lng != null;
-    const encUser = hasUserGps ? encodeURIComponent(`${uLoc.lat},${uLoc.lng}`) : "";
-
-    const toPickupUrl = `https://www.google.com/maps/dir/?api=1${
-      encUser ? `&origin=${encUser}` : ""
-    }&destination=${encPickup}&travelmode=driving`;
-
-    const pickupToDropUrl = `https://www.google.com/maps/dir/?api=1&origin=${encPickup}&destination=${encDrop}&travelmode=driving`;
-
-    const fullTripUrl = `https://www.google.com/maps/dir/?api=1${
-      encUser ? `&origin=${encUser}&waypoints=${encPickup}` : `&origin=${encPickup}`
-    }&destination=${encDrop}&travelmode=driving`;
-
-    const pickupToDropKm =
-      pickupLat != null && pickupLng != null && dropLat != null && dropLng != null
-        ? haversineKm(Number(pickupLat), Number(pickupLng), Number(dropLat), Number(dropLng))
-        : Number(bundle.distanceKm || 0);
-
-    return {
-      hub: matchedHub,
-      req: matchedReq,
-      pickupTarget,
-      dropTarget,
-      toPickupUrl,
-      pickupToDropUrl,
-      fullTripUrl,
-      pickupToDropKm
-    };
-  }
-
   function renderMyRouteTab(myActiveBundles) {
     if (!myActiveBundles.length) {
       return emptyState({
@@ -491,14 +412,21 @@ export function mount(container) {
       });
     }
 
-    const appState = store.getState();
+    const uLoc = store.getState().userLocation;
     const sorted = [...myActiveBundles].sort((a, b) => Number(a.distanceKm) - Number(b.distanceKm));
     return `
       <div class="timeline">
         ${sorted
           .map((b, idx) => {
-            const route = buildRouteLinks(b, appState);
-            const isPickedUp = b.status === "PICKED_UP";
+            const dest =
+              b.lat != null && b.lng != null && uLoc?.status === "granted"
+                ? `${b.lat},${b.lng}`
+                : encodeURIComponent(b.shelterLocation || `${b.shelterName || "Shelter"}`);
+            const originParam =
+              uLoc?.status === "granted" && uLoc.lat != null
+                ? `&origin=${encodeURIComponent(`${uLoc.lat},${uLoc.lng}`)}`
+                : "";
+            const navUrl = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${dest}`;
             const isBusy = actionBusyIds.has(b.bundleId);
 
             return `
@@ -506,48 +434,13 @@ export function mount(container) {
               <span class="timeline-dot" aria-hidden="true"></span>
               <div class="flex items-start justify-between flex-wrap gap-2">
                 <div>
-                  <span class="badge badge-frost">Stop ${idx + 1} • ${isPickedUp ? "En Route to Drop-off" : "Pickup Pending"}</span>
+                  <span class="badge badge-frost">Stop ${idx + 1} • ${b.status === "PICKED_UP" ? "En Route" : "Pickup Pending"}</span>
                   <h3 class="heading-md mt-2">${escapeHtml(b.collectionPoint)} → ${escapeHtml(b.shelterName || "Shelter")}</h3>
-                  <div class="text-sm text-secondary">${b.quantity} ${escapeHtml(b.itemType)} • ${route.pickupToDropKm.toFixed(1)} km pickup-to-drop leg</div>
+                  <div class="text-sm text-secondary">${b.quantity} ${escapeHtml(b.itemType)} • ${Number(b.distanceKm).toFixed(1)} km</div>
                 </div>
-                <button type="button" class="btn btn-secondary btn-sm" data-route-map="${escapeHtml(b.bundleId)}">
-                  ${icons.map(15)}
-                  <span>Live Route Map</span>
-                </button>
-              </div>
-
-              <div class="route-leg-strip" aria-label="Delivery route legs">
-                <div class="route-leg-step ${isPickedUp ? "is-done" : "is-active"}">
-                  <span class="route-leg-kicker">${isPickedUp ? "1. Picked Up ✓" : "1. Pickup Point (Current)"}</span>
-                  <span class="route-leg-title">${escapeHtml(b.collectionPoint)}</span>
-                  <span class="text-xs text-muted">${escapeHtml(route.hub?.area || "Collection Hub")}</span>
-                </div>
-                <span class="route-leg-arrow" aria-hidden="true">→</span>
-                <div class="route-leg-step ${isPickedUp ? "is-active" : ""}">
-                  <span class="route-leg-kicker">${isPickedUp ? "2. Drop-off Point (Active)" : "2. Shelter Drop Point"}</span>
-                  <span class="route-leg-title">${escapeHtml(b.shelterName || "Shelter")}</span>
-                  <span class="text-xs text-muted">${escapeHtml(route.req?.location || b.shelterLocation || "Verified shelter")}</span>
-                </div>
-              </div>
-
-              <div class="route-nav-bar" aria-label="Google Maps navigation options">
-                ${
-                  !isPickedUp
-                    ? `
-                  <a class="btn btn-primary btn-sm" href="${route.toPickupUrl}" target="_blank" rel="noopener noreferrer">
-                    ${icons.navigation(15)}
-                    <span>Google Maps: To Pickup</span>
-                  </a>
-                `
-                    : ""
-                }
-                <a class="btn ${isPickedUp ? "btn-primary" : "btn-secondary"} btn-sm" href="${route.pickupToDropUrl}" target="_blank" rel="noopener noreferrer">
-                  ${icons.navigation(15)}
-                  <span>Pickup → Drop (Google Maps)</span>
-                </a>
-                <a class="btn btn-ghost btn-sm" href="${route.fullTripUrl}" target="_blank" rel="noopener noreferrer">
-                  ${icons.map(15)}
-                  <span>Full 2-Stop Trip</span>
+                <a class="btn btn-secondary" href="${navUrl}" target="_blank" rel="noopener noreferrer">
+                  ${icons.navigation()}
+                  <span>Navigate</span>
                 </a>
               </div>
 
@@ -933,101 +826,6 @@ export function mount(container) {
     dlg.element.querySelector("[data-lb-close]")?.addEventListener("click", () => dlg.close());
   }
 
-  function openRouteMapModal(bundleId) {
-    const appState = store.getState();
-    const bundle = (appState.bundles || []).find((b) => b.bundleId === bundleId);
-    if (!bundle) {
-      toast({ title: "Route not found", type: "warning" });
-      return;
-    }
-
-    let route = buildRouteLinks(bundle, appState);
-    let modalMapCtrl = null;
-
-    const dlg = openModal({
-      centered: true,
-      wide: true,
-      title: `Route Map • ${bundle.collectionPoint} → ${bundle.shelterName || "Shelter"}`,
-      content: `
-        <div class="flex-col gap-3">
-          <div class="route-leg-strip">
-            <div class="route-leg-step is-active">
-              <span class="route-leg-kicker">Pickup Point</span>
-              <span class="route-leg-title">${escapeHtml(bundle.collectionPoint)}</span>
-              <span class="text-xs text-muted">${escapeHtml(route.hub?.area || "Collection Point")}</span>
-            </div>
-            <span class="route-leg-arrow" aria-hidden="true">→</span>
-            <div class="route-leg-step is-active">
-              <span class="route-leg-kicker">Drop-off Point</span>
-              <span class="route-leg-title">${escapeHtml(bundle.shelterName || "Shelter")}</span>
-              <span class="text-xs text-muted">${escapeHtml(route.req?.location || bundle.shelterLocation || "Verified Shelter")} • ${route.pickupToDropKm.toFixed(1)} km</span>
-            </div>
-          </div>
-          <div class="route-map-modal-host" data-route-map-host></div>
-        </div>
-      `,
-      footer: `
-        <a class="btn btn-primary" data-modal-gmap-leg href="${route.pickupToDropUrl}" target="_blank" rel="noopener noreferrer">
-          ${icons.navigation(16)}
-          <span>Pickup → Drop in Google Maps</span>
-        </a>
-        <a class="btn btn-secondary" data-modal-gmap-trip href="${route.fullTripUrl}" target="_blank" rel="noopener noreferrer">
-          ${icons.map(16)}
-          <span>2-Stop Trip</span>
-        </a>
-        <button type="button" class="btn btn-ghost" data-route-map-close>Close</button>
-      `,
-      onClose: () => {
-        if (modalMapCtrl) {
-          modalMapCtrl.destroy();
-          modalMapCtrl = null;
-        }
-      }
-    });
-
-    const hostEl = dlg.element.querySelector("[data-route-map-host]");
-
-    const mountOrGate = () => {
-      const latestState = store.getState();
-      route = buildRouteLinks(bundle, latestState);
-
-      const legLink = dlg.element.querySelector("[data-modal-gmap-leg]");
-      const tripLink = dlg.element.querySelector("[data-modal-gmap-trip]");
-      if (legLink) legLink.href = route.pickupToDropUrl;
-      if (tripLink) tripLink.href = route.fullTripUrl;
-
-      if (modalMapCtrl) {
-        modalMapCtrl.destroy();
-        modalMapCtrl = null;
-      }
-
-      if (latestState.userLocation?.status === "granted") {
-        modalMapCtrl = createInteractiveMap(hostEl, {
-          userLocation: latestState.userLocation,
-          collectionPoints: route.hub ? [route.hub] : [],
-          requests: route.req ? [route.req] : [],
-          bundles: [bundle],
-          layers: { hubs: true, shelters: true, routes: true, heat: false }
-        });
-      } else {
-        hostEl.innerHTML = renderLocationGate(latestState.userLocation, { compact: true });
-      }
-    };
-
-    mountOrGate();
-
-    dlg.element.addEventListener("click", async (evt) => {
-      if (evt.target.closest("[data-route-map-close]")) {
-        dlg.close();
-        return;
-      }
-      if (evt.target.closest("[data-request-location]")) {
-        await store.requestUserLocation();
-        mountOrGate();
-      }
-    });
-  }
-
   function openDropoffProofSheet(bundleId) {
     let draftProof = pendingPhotos.get(bundleId) || null;
     let dropNote = "";
@@ -1230,11 +1028,6 @@ export function mount(container) {
     if (clearPhotoBtn) {
       pendingPhotos.delete(clearPhotoBtn.dataset.clearPhoto);
       render();
-      return;
-    }
-    const routeMapBtn = e.target.closest("[data-route-map]");
-    if (routeMapBtn) {
-      openRouteMapModal(routeMapBtn.dataset.routeMap);
       return;
     }
     const viewPhotoEl = e.target.closest("[data-view-photo]");

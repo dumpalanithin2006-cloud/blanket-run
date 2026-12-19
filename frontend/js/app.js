@@ -4,9 +4,9 @@
 
 import * as store from "./store.js";
 import { initRouter, navigate, onRouteChange, getCurrentRoute } from "./router.js";
-import { icons, illustrations } from "./icons.js";
-import { openCommandPalette, openModal } from "./ui.js";
-import { escapeHtml, formatRelativeTime, getInitials, getQueryParam } from "./utils.js";
+import { icons } from "./icons.js";
+import { openCommandPalette } from "./ui.js";
+import { escapeHtml, formatRelativeTime, getInitials } from "./utils.js";
 
 import * as homePage from "./pages/home.js";
 import * as donorPage from "./pages/donor.js";
@@ -15,8 +15,10 @@ import * as volunteerPage from "./pages/volunteer.js";
 import * as adminPage from "./pages/admin.js";
 import * as mapPage from "./pages/map.js";
 import * as profilePage from "./pages/profile.js";
+import * as loginPage from "./pages/login.js";
 
 const ROUTES = {
+  login: loginPage.mount,
   home: homePage.mount,
   donor: donorPage.mount,
   shelter: shelterPage.mount,
@@ -138,126 +140,8 @@ function renderNotifications(state, open) {
   `;
 }
 
-function showOnboardingCarousel() {
-  const state = store.getState();
-  if (state.onboardingSeen || getQueryParam("volunteer")) {
-    if (!state.onboardingSeen) store.setOnboardingSeen(true);
-    return;
-  }
-
-  let slide = 0;
-  let chosenRole = state.role || "volunteer";
-  const slides = [
-    {
-      title: "Coimbatore Winter Relief",
-      body: "Blanket Run connects donors, collection points, shelters, and volunteers to deliver blankets & jackets before cold nights hit."
-    },
-    {
-      title: "Zero Double-Claims & Live Edits",
-      body: "Every pickup uses an atomic 15-minute lock so two volunteers never claim the same bundle, and mid-route shelter edits trigger instant alerts."
-    },
-    {
-      title: "Choose Your Role to Start",
-      body: "Pick how you want to explore Blanket Run right now. You can switch anytime in Profile."
-    }
-  ];
-
-  const contentEl = document.createElement("div");
-  contentEl.className = "flex-col gap-4";
-
-  const dlg = openModal({
-    title: "Welcome to Blanket Run",
-    content: contentEl,
-    footer: `<div class="flex items-center justify-between w-full gap-2" data-onb-footer></div>`,
-    onClose: () => store.setOnboardingSeen(true)
-  });
-
-  function renderSlide() {
-    const s = slides[slide];
-    contentEl.innerHTML = `
-      <div style="text-align:center;padding:8px 0;">
-        <div style="display:flex;justify-content:center;margin-bottom:12px;">${illustrations.onboarding(slide)}</div>
-        <h3 class="heading-lg">${escapeHtml(s.title)}</h3>
-        <p class="text-body mt-2">${escapeHtml(s.body)}</p>
-        ${
-          slide === 2
-            ? `
-          <div class="grid-2 mt-4" style="text-align:left;">
-            ${[
-              { id: "volunteer", label: "Volunteer", hint: "Claim & deliver" },
-              { id: "donor", label: "Donor", hint: "Donate gear" },
-              { id: "shelter", label: "Shelter", hint: "Request items" },
-              { id: "admin", label: "Admin", hint: "Approve & monitor" }
-            ]
-              .map(
-                (r) => `
-              <button type="button" class="role-card ${chosenRole === r.id ? "is-active" : ""}" data-onb-role="${r.id}">
-                <strong class="heading-sm">${r.label}</strong>
-                <span class="text-xs text-muted">${r.hint}</span>
-              </button>
-            `
-              )
-              .join("")}
-          </div>
-        `
-            : ""
-        }
-        <div class="flex justify-center gap-2 mt-5" aria-label="Slide indicator">
-          ${[0, 1, 2]
-            .map(
-              (idx) => `<span style="width:${idx === slide ? "22px" : "8px"};height:8px;border-radius:999px;background:${idx === slide ? "var(--brand-frost)" : "var(--border-default)"};transition:all 200ms;"></span>`
-            )
-            .join("")}
-        </div>
-      </div>
-    `;
-
-    const footerEl = dlg.element.querySelector("[data-onb-footer]");
-    if (footerEl) {
-      footerEl.innerHTML = `
-        <button type="button" class="btn btn-ghost" data-onb-skip>${slide === 2 ? "Back" : "Skip"}</button>
-        <button type="button" class="btn btn-primary" data-onb-next>${slide === 2 ? "Get Started" : "Next"}</button>
-      `;
-    }
-  }
-
-  dlg.element.addEventListener("click", (e) => {
-    const roleBtn = e.target.closest("[data-onb-role]");
-    if (roleBtn) {
-      chosenRole = roleBtn.dataset.onbRole;
-      store.setRole(chosenRole);
-      renderSlide();
-      return;
-    }
-    if (e.target.closest("[data-onb-skip]")) {
-      if (slide === 2) {
-        slide = 1;
-        renderSlide();
-      } else {
-        store.setOnboardingSeen(true);
-        dlg.close();
-      }
-      return;
-    }
-    if (e.target.closest("[data-onb-next]")) {
-      if (slide < 2) {
-        slide += 1;
-        renderSlide();
-      } else {
-        store.setRole(chosenRole);
-        store.setOnboardingSeen(true);
-        dlg.close();
-        if (chosenRole !== "volunteer" || getCurrentRoute() === "home") {
-          navigate(chosenRole === "volunteer" ? "volunteer" : chosenRole);
-        }
-      }
-    }
-  });
-
-  renderSlide();
-}
-
 function triggerCommandPalette() {
+  if (!store.isAuthenticated()) return;
   const state = store.getState();
   const items = [
     ...ALL_NAV.map((n) => ({
@@ -309,17 +193,27 @@ function registerServiceWorker() {
 function bootstrap() {
   const viewportEl = document.getElementById("page-viewport");
   const titleEl = document.getElementById("topbar-title");
+  const topShellEl = document.getElementById("top-shell");
   const globalOfflineEl = document.getElementById("global-offline-banner");
   let notifOpen = false;
 
   function syncShell(state) {
+    const authed = Boolean(state.authSession);
     if (globalOfflineEl) {
       globalOfflineEl.hidden = state.online;
     }
+    if (topShellEl) {
+      topShellEl.classList.toggle("is-auth-locked", !authed);
+    }
     const route = getCurrentRoute();
-    renderTopTaskbar(state, route);
+    if (authed) {
+      renderTopTaskbar(state, route);
+      renderNotifications(state, notifOpen);
+    } else {
+      notifOpen = false;
+      renderNotifications(state, false);
+    }
     renderThemeIcon();
-    renderNotifications(state, notifOpen);
   }
 
   document.getElementById("topbar-role-select")?.addEventListener("change", (e) => {
@@ -328,6 +222,11 @@ function bootstrap() {
 
   document.getElementById("topbar-user-btn")?.addEventListener("click", () => {
     navigate("profile");
+  });
+
+  document.getElementById("topbar-logout-btn")?.addEventListener("click", () => {
+    store.logoutUser();
+    navigate("login");
   });
 
   document.getElementById("theme-toggle-btn")?.addEventListener("click", () => {
@@ -378,9 +277,14 @@ function bootstrap() {
   onRouteChange(() => syncShell(store.getState()));
 
   store.startRealtimeSync();
-  initRouter({ routes: ROUTES, viewport: viewportEl, pageTitleEl: titleEl });
+  initRouter({
+    routes: ROUTES,
+    viewport: viewportEl,
+    pageTitleEl: titleEl,
+    canActivate: (route) => route === "login" || store.isAuthenticated(),
+    onAuthRequired: (route) => store.setPendingRoute(route)
+  });
   syncShell(store.getState());
-  showOnboardingCarousel();
   registerServiceWorker();
 }
 

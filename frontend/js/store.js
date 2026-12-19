@@ -8,6 +8,36 @@ import { getQueryParam, uuid } from "./utils.js";
 
 const PREFS_KEY = "blanket_run_prefs_v2";
 const VOLUNTEER_SESSION_KEY = "blanket_run_tab_volunteer_v2";
+const AUTH_SESSION_KEY = "blanket_run_auth_v1";
+
+function loadAuthSession() {
+  const paramName = getQueryParam("volunteer");
+  if (paramName && paramName.trim()) {
+    const clean = paramName.trim();
+    const session = {
+      userId: `usr-${clean.toLowerCase().replace(/\s+/g, "-")}`,
+      role: "volunteer",
+      name: clean,
+      phone: "+91 98422 11041",
+      area: "RS Puram, Coimbatore",
+      vehicleType: "Car",
+      signedInAt: Date.now()
+    };
+    try {
+      sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+    } catch (_err) {}
+    return session;
+  }
+
+  try {
+    const tabRaw = sessionStorage.getItem(AUTH_SESSION_KEY);
+    if (tabRaw) return JSON.parse(tabRaw);
+    const raw = localStorage.getItem(AUTH_SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_err) {
+    return null;
+  }
+}
 
 function loadPrefs() {
   try {
@@ -50,17 +80,28 @@ function loadTabVolunteer() {
 }
 
 const initialPrefs = loadPrefs();
+const initialAuth = loadAuthSession();
 
 const state = {
-  role: initialPrefs.role || "volunteer", // donor | shelter | volunteer | admin
+  authSession: initialAuth,
+  role: initialAuth?.role || initialPrefs.role || "volunteer", // donor | shelter | volunteer | admin
   theme: initialPrefs.theme || "system", // light | dark | system
   reducedMotion: Boolean(initialPrefs.reducedMotion),
   sidebarCollapsed: Boolean(initialPrefs.sidebarCollapsed),
   onboardingSeen: Boolean(initialPrefs.onboardingSeen),
   language: initialPrefs.language || "en",
-  donorName: initialPrefs.donorName || "Rahul",
-  shelterName: initialPrefs.shelterName || "Anbu Shelter",
-  volunteerProfile: loadTabVolunteer(),
+  donorName: (initialAuth?.role === "donor" && initialAuth.name) || initialPrefs.donorName || "Rahul",
+  shelterName: (initialAuth?.role === "shelter" && (initialAuth.shelterName || initialAuth.name)) || initialPrefs.shelterName || "Anbu Shelter",
+  volunteerProfile:
+    loadTabVolunteer() ||
+    (initialAuth?.role === "volunteer"
+      ? {
+          volunteerName: initialAuth.name,
+          phone: initialAuth.phone || "+91 98422 11041",
+          area: initialAuth.area || "RS Puram, Coimbatore",
+          vehicleType: initialAuth.vehicleType || "Car"
+        }
+      : null),
 
   donations: [],
   requests: [],
@@ -172,9 +213,97 @@ export function applyTheme() {
   document.documentElement.classList.toggle("reduced-motion", Boolean(state.reducedMotion));
 }
 
+let pendingRoute = "home";
+
+export function setPendingRoute(route) {
+  if (route && route !== "login") {
+    pendingRoute = route;
+  }
+}
+
+export function consumePendingRoute() {
+  const next = pendingRoute || "home";
+  pendingRoute = "home";
+  return next;
+}
+
+export function isAuthenticated() {
+  return Boolean(state.authSession);
+}
+
+export function loginUser({
+  role = "volunteer",
+  name = "Ravi",
+  phone = "",
+  email = "",
+  area = "RS Puram, Coimbatore",
+  vehicleType = "Car",
+  shelterName = ""
+} = {}) {
+  const validRole = ["donor", "shelter", "volunteer", "admin"].includes(role) ? role : "volunteer";
+  const cleanName = (name || "").trim() || (validRole === "shelter" ? "Anbu Shelter" : "Ravi");
+  const session = {
+    userId: uuid(),
+    role: validRole,
+    name: cleanName,
+    phone: (phone || "").trim(),
+    email: (email || "").trim(),
+    area: (area || "").trim() || "RS Puram, Coimbatore",
+    vehicleType: vehicleType || "Car",
+    shelterName: (shelterName || cleanName).trim(),
+    signedInAt: Date.now()
+  };
+
+  state.authSession = session;
+  state.role = validRole;
+  state.onboardingSeen = true;
+
+  if (validRole === "volunteer") {
+    const profile = {
+      volunteerName: cleanName,
+      phone: session.phone || "+91 98422 11041",
+      area: session.area,
+      vehicleType: session.vehicleType
+    };
+    state.volunteerProfile = profile;
+    try {
+      sessionStorage.setItem(VOLUNTEER_SESSION_KEY, JSON.stringify(profile));
+    } catch (_err) {}
+  } else if (validRole === "donor") {
+    state.donorName = cleanName;
+  } else if (validRole === "shelter") {
+    state.shelterName = session.shelterName;
+  }
+
+  try {
+    localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+    sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+  } catch (_err) {}
+
+  persistPrefs();
+  notify();
+  return session;
+}
+
+export function logoutUser() {
+  state.authSession = null;
+  try {
+    localStorage.removeItem(AUTH_SESSION_KEY);
+    sessionStorage.removeItem(AUTH_SESSION_KEY);
+  } catch (_err) {}
+  notify();
+}
+
 export function setRole(role) {
   if (!["donor", "shelter", "volunteer", "admin"].includes(role)) return;
   state.role = role;
+  if (state.authSession) {
+    state.authSession = { ...state.authSession, role };
+    try {
+      localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(state.authSession));
+      sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(state.authSession));
+    } catch (_err) {}
+  }
   persistPrefs();
   notify();
 }
