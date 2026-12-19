@@ -2,15 +2,16 @@
  * Blanket Run — Unified API Layer (ES Module)
  * Supports:
  *  - "mock"        : In-browser localStorage simulation
+ *  - "live"        : Full Java 17 AWS Lambda / SAM + DynamoDB backend (blanket-run-backend)
  *  - "node-dryrun" : Local Node HTTP backend (http://127.0.0.1:4000)
- *  - "java-aws"    : Teammate's Java 17 AWS Lambda / SAM backend (blanket-run-backend)
+ *  - "java-aws"    : Legacy 8-endpoint adapter for older /pickups API
  */
 
 import { API_MODE, USE_MOCK, API_BASE_URL } from "./config.js";
 import { mockBackend } from "./mock-backend.js";
 import { getQueryParam, uuid } from "./utils.js";
 
-const REQUEST_TIMEOUT_MS = 10000;
+const REQUEST_TIMEOUT_MS = 25000;
 const MAX_IDEMPOTENT_RETRIES = 3;
 
 let geoProvider = () => null;
@@ -54,12 +55,13 @@ async function fetchWithTimeout(path, options = {}) {
   const timerId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
+    const reqHeaders = { ...(options.headers || {}) };
+    if (options.body !== undefined && !reqHeaders["Content-Type"]) {
+      reqHeaders["Content-Type"] = "application/json";
+    }
     const fetchOpts = {
       method: options.method || "GET",
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.headers || {})
-      },
+      headers: reqHeaders,
       signal: controller.signal
     };
 
@@ -97,7 +99,7 @@ async function fetchWithTimeout(path, options = {}) {
     return payload && typeof payload === "object" && "data" in payload ? payload.data : payload;
   } catch (err) {
     if (err.name === "AbortError") {
-      const timeoutErr = new Error("Request timed out after 10 seconds.");
+      const timeoutErr = new Error("Request timed out after 25 seconds.");
       timeoutErr.code = "NETWORK_ERROR";
       throw timeoutErr;
     }
@@ -408,7 +410,7 @@ export async function acknowledgeReview(id) {
 }
 
 export async function updateVolunteerLocation(payload) {
-  if (USE_MOCK || API_MODE === "java-aws") return null;
+  if (USE_MOCK || API_MODE === "java-aws" || API_MODE === "live") return null;
   return requestJson("/volunteers/location", {
     method: "POST",
     body: payload
@@ -466,24 +468,24 @@ export async function pingBackend() {
 // Demo helpers (mock mode or local dry-run backend)
 export async function resetDemoData() {
   if (USE_MOCK) return mockBackend.resetDemoData();
-  if (API_MODE === "java-aws") throw new Error("Reset is only available in mock or local dry-run mode.");
+  if (API_MODE === "java-aws" || API_MODE === "live") throw new Error("Reset is only available in mock or local dry-run mode.");
   return requestJson("/demo/reset", { method: "POST", body: {} });
 }
 
 export async function simulateNewDonation() {
   if (USE_MOCK) return mockBackend.simulateNewDonation();
-  if (API_MODE === "java-aws") throw new Error("Simulation is only available in mock or local dry-run mode.");
+  if (API_MODE === "java-aws" || API_MODE === "live") throw new Error("Simulation is only available in mock or local dry-run mode.");
   return requestJson("/demo/simulate-donation", { method: "POST", body: {} });
 }
 
 export async function simulateShelterEdit() {
   if (USE_MOCK) return mockBackend.simulateShelterEdit();
-  if (API_MODE === "java-aws") throw new Error("Simulation is only available in mock or local dry-run mode.");
+  if (API_MODE === "java-aws" || API_MODE === "live") throw new Error("Simulation is only available in mock or local dry-run mode.");
   return requestJson("/demo/simulate-edit", { method: "POST", body: {} });
 }
 
 export async function simulateExpiredHold() {
   if (USE_MOCK) return mockBackend.simulateExpiredHold();
-  if (API_MODE === "java-aws") throw new Error("Simulation is only available in mock or local dry-run mode.");
+  if (API_MODE === "java-aws" || API_MODE === "live") throw new Error("Simulation is only available in mock or local dry-run mode.");
   return requestJson("/demo/simulate-expiry", { method: "POST", body: {} });
 }

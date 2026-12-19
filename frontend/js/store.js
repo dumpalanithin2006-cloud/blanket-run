@@ -153,6 +153,7 @@ const listeners = new Set();
 let hasLoadedOnce = false;
 let syncInFlight = null;
 let pollTimer = null;
+let consecutiveSyncFailures = 0;
 
 function isOnlineNow() {
   if (getQueryParam("offline") === "1") return false;
@@ -485,7 +486,10 @@ export function checkTwoMinuteHoldWarnings() {
 export async function syncAll({ silent = false } = {}) {
   if (syncInFlight) return syncInFlight;
 
-  state.online = isOnlineNow();
+  const browserOnline = isOnlineNow();
+  if (!browserOnline) {
+    state.online = false;
+  }
   if (!silent && !hasLoadedOnce) {
     state.loading = true;
     notify();
@@ -504,6 +508,7 @@ export async function syncAll({ silent = false } = {}) {
         api.getAuditLog()
       ]);
 
+      consecutiveSyncFailures = 0;
       state.bundles = bundles || [];
       state.requests = requests || [];
       state.donations = donations || [];
@@ -520,7 +525,14 @@ export async function syncAll({ silent = false } = {}) {
       notify();
     } catch (err) {
       state.loading = false;
-      state.online = err.code === "NETWORK_ERROR" ? false : isOnlineNow();
+      if (!isOnlineNow()) {
+        state.online = false;
+      } else if (err.code === "NETWORK_ERROR") {
+        consecutiveSyncFailures += 1;
+        state.online = consecutiveSyncFailures < 2;
+      } else {
+        state.online = isOnlineNow();
+      }
       state.syncError = err.message || "Failed to sync data";
       notify();
     } finally {
@@ -561,13 +573,14 @@ export function startRealtimeSync() {
   });
 
   if (!pollTimer) {
+    const intervalMs = api.isMockMode() ? 3000 : 6000;
     pollTimer = setInterval(() => {
       const released = api.checkExpiredHolds();
-      if (released || state.online) {
+      if (released || isOnlineNow()) {
         syncAll({ silent: true });
       }
       checkTwoMinuteHoldWarnings();
-    }, 3000);
+    }, intervalMs);
   }
 
   // If the user already granted location permission earlier, load their live coordinates right away
