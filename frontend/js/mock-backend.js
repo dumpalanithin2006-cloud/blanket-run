@@ -7,7 +7,7 @@
 
 import { getQueryParam, uuid } from "./utils.js";
 
-const DB_KEY = "blanket_run_mock_db_v2";
+const DB_KEY = "blanket_run_mock_db_v3";
 const CHANNEL_NAME = "blanket-run-sync";
 const DEFAULT_HOLD_MS = 15 * 60 * 1000;
 
@@ -184,7 +184,7 @@ function buildSeedData() {
     {
       requestId: "REQ-205",
       shelterName: "Sneha Trust",
-      location: "Singanallur, Coimbatore",
+      location: "14B Kamarajar Road, Singanallur, Coimbatore 641005",
       itemType: "Blankets",
       quantity: 25,
       previousQuantity: null,
@@ -195,8 +195,57 @@ function buildSeedData() {
       fulfilledQuantity: 0,
       lat: 10.9998,
       lng: 77.0245,
+      complianceProfile: {
+        orgName: "Sneha Trust",
+        entityType: "Trust",
+        regNumber: "TN-CBE-TR-2019-0418",
+        darpanId: "TN/2020/0264819",
+        panNumber: "AABTS4921K",
+        cert80g: "AABTS4921KF20221",
+        cert12a: "AABTS4921KE20214",
+        bankAccountName: "Sneha Trust",
+        bankAccountNumber: "38910420001874",
+        ifsc: "SBIN0004512",
+        address: "14B Kamarajar Road, Singanallur, Coimbatore, Tamil Nadu 641005",
+        contactInfo: "+91 98422 77810 / trustee@snehatrust.org",
+        extractedDocumentTexts:
+          "FORM 10AC 12A CERTIFICATE No AABTS4921KE20214 ACTIVE VALID UNTIL 2027 — SNEHA TRUST — REG NO TN-CBE-TR-2019-0418 — DARPAN ID TN/2020/0264819 — 80G CERTIFICATE No AABTS4921KF20221 ACTIVE IN FORCE — PAN CARD: SNEHA TRUST AABTS4921K — CANCELLED CHEQUE CURRENT ACCOUNT A/C 38910420001874 IFSC SBIN0004512 SNEHA TRUST — 14B KAMARAJAR ROAD SINGANALLUR COIMBATORE 641005"
+      },
       createdAt: now - 15 * min,
       updatedAt: now - 15 * min
+    },
+    {
+      requestId: "REQ-207",
+      shelterName: "Aasha Night Shelter Home",
+      location: "Near Bus Stand, Ukkadam, Coimbatore",
+      itemType: "Blankets",
+      quantity: 35,
+      previousQuantity: null,
+      needsReview: false,
+      approvalStatus: "PENDING",
+      urgency: "URGENT",
+      status: "OPEN",
+      fulfilledQuantity: 0,
+      lat: 10.9882,
+      lng: 76.9631,
+      complianceProfile: {
+        orgName: "Aasha Night Shelter Home",
+        entityType: "Trust",
+        regNumber: "TR-112/2023",
+        darpanId: "MISSING",
+        panNumber: "AFZPK7192R",
+        cert80g: "",
+        cert12a: "",
+        bankAccountName: "Mr. Ramesh Kumar (Personal Savings)",
+        bankAccountNumber: "50100239184421",
+        ifsc: "HDFC0001022",
+        address: "Near Bus Stand, Ukkadam, Coimbatore",
+        contactInfo: "ramesh88",
+        extractedDocumentTexts:
+          "PAN CARD: RAMESH KUMAR AFZPK7192R — SAVINGS ACCOUNT MR RAMESH KUMAR PERSONAL A/C 50100239184421 HDFC0001022"
+      },
+      createdAt: now - 9 * min,
+      updatedAt: now - 9 * min
     },
     {
       requestId: "REQ-206",
@@ -657,8 +706,9 @@ export const mockBackend = {
       urgency,
       status: "OPEN",
       fulfilledQuantity: 0,
-      lat: Number((cp.lat + (Math.random() - 0.5) * 0.025).toFixed(4)),
-      lng: Number((cp.lng + (Math.random() - 0.5) * 0.025).toFixed(4)),
+      lat: reqInput.lat != null ? Number(reqInput.lat) : Number((cp.lat + (Math.random() - 0.5) * 0.025).toFixed(4)),
+      lng: reqInput.lng != null ? Number(reqInput.lng) : Number((cp.lng + (Math.random() - 0.5) * 0.025).toFixed(4)),
+      complianceProfile: reqInput.complianceProfile || null,
       createdAt: now,
       updatedAt: now
     };

@@ -10,7 +10,12 @@ import * as store from "../store.js";
 import { icons } from "../icons.js";
 import { renderLineChart, renderDonutChart, renderBarChart, renderSparkline } from "../charts.js";
 import { getStockLevelColor } from "../map.js";
-import { toast, confirmDialog, emptyState } from "../ui.js";
+import { toast, confirmDialog, emptyState, openModal } from "../ui.js";
+import {
+  evaluateCompliance,
+  formatComplianceSummaryText,
+  SAMPLE_COMPLIANCE_APPLICATIONS
+} from "../compliance.js";
 import {
   animateCountUp,
   debounce,
@@ -269,33 +274,58 @@ export function mount(container) {
             <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
               <div>
                 <h2 class="heading-md">Shelter Approvals Queue</h2>
-                <p class="text-xs text-muted">Approve verified shelters before volunteers can claim deliveries for them.</p>
+                <p class="text-xs text-muted">Run automated Indian NGO compliance & KYC verification before final approval.</p>
               </div>
-              <span class="badge badge-warning tabular-nums">${pendingReqs.length} pending</span>
+              <div class="flex items-center gap-2">
+                <button type="button" class="btn btn-secondary btn-sm" data-open-compliance-tester>
+                  ${icons.shield(14)}
+                  <span>Compliance Assistant</span>
+                </button>
+                <span class="badge badge-warning tabular-nums">${pendingReqs.length} pending</span>
+              </div>
             </div>
             ${
               pendingReqs.length
                 ? `<div class="flex-col gap-3">
                     ${pendingReqs
-                      .map(
-                        (r) => `
+                      .map((r) => {
+                        const comp = evaluateCompliance(
+                          r.complianceProfile || {
+                            orgName: r.shelterName,
+                            address: r.location
+                          }
+                        );
+                        const compBadgeCls =
+                          comp.recommendedStatus === "READY FOR APPROVAL"
+                            ? "badge-success"
+                            : comp.recommendedStatus === "REJECT - HIGH RISK"
+                            ? "badge-danger"
+                            : "badge-warning";
+                        return `
                       <div class="card" style="background:var(--bg-surface-2);padding:14px;">
                         <div class="flex items-center justify-between flex-wrap gap-3">
                           <div>
-                            <div class="flex items-center gap-2">
+                            <div class="flex items-center flex-wrap gap-2">
                               <strong>${escapeHtml(r.shelterName)}</strong>
                               <span class="badge ${r.urgency === "URGENT" ? "badge-danger" : "badge-warning"}">${escapeHtml(r.urgency)}</span>
+                              <span class="badge ${compBadgeCls}">${comp.score}/5 • ${escapeHtml(comp.recommendedStatus)}</span>
                             </div>
                             <div class="text-xs text-muted mt-1">${r.quantity} ${escapeHtml(r.itemType)} • ${escapeHtml(r.location)}</div>
+                            ${
+                              comp.redFlags.length
+                                ? `<div class="text-xs mt-1" style="color:var(--color-danger);font-weight:600;">${escapeHtml(comp.redFlags[0])}</div>`
+                                : `<div class="text-xs mt-1" style="color:var(--color-success-text);font-weight:600;">All compliance & PAN checks verified (${escapeHtml(r.complianceProfile?.darpanId || "Darpan OK")}).</div>`
+                            }
                           </div>
-                          <div class="flex gap-2">
+                          <div class="flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-secondary btn-sm" data-review-compliance="${escapeHtml(r.requestId)}">${icons.shield(14)}<span>Review Compliance</span></button>
                             <button type="button" class="btn btn-success btn-sm" data-approve-req="${escapeHtml(r.requestId)}" data-approve-val="true">Approve</button>
                             <button type="button" class="btn btn-danger btn-sm" data-approve-req="${escapeHtml(r.requestId)}" data-approve-val="false">Reject</button>
                           </div>
                         </div>
                       </div>
-                    `
-                      )
+                    `;
+                      })
                       .join("")}
                   </div>`
                 : emptyState({
@@ -499,6 +529,173 @@ export function mount(container) {
     ]);
   }
 
+  function openComplianceReviewModal({ req = null, initialSampleIdx = 0 } = {}) {
+    let draftApp = req
+      ? {
+          ...(req.complianceProfile || {}),
+          orgName: req.complianceProfile?.orgName || req.shelterName,
+          address: req.complianceProfile?.address || req.location
+        }
+      : { ...SAMPLE_COMPLIANCE_APPLICATIONS[initialSampleIdx] };
+
+    const bodyEl = document.createElement("div");
+    bodyEl.className = "flex-col gap-4";
+
+    const dlg = openModal({
+      centered: true,
+      wide: true,
+      title: req
+        ? `Compliance Review • ${req.shelterName} (${req.requestId})`
+        : "Compliance & Verification Assistant (India KYC)",
+      content: bodyEl,
+      footer: `
+        <button type="button" class="btn btn-secondary btn-sm" data-comp-copy>Copy Verification Summary</button>
+        ${
+          req
+            ? `
+          <button type="button" class="btn btn-danger btn-sm" data-comp-decide="false">Reject</button>
+          <button type="button" class="btn btn-success btn-sm" data-comp-decide="true">Approve Shelter</button>
+        `
+            : ""
+        }
+        <button type="button" class="btn btn-ghost btn-sm" data-comp-close>Close</button>
+      `
+    });
+
+    function renderModalBody() {
+      const result = evaluateCompliance(draftApp);
+      const statusCls =
+        result.recommendedStatus === "READY FOR APPROVAL"
+          ? "badge-success"
+          : result.recommendedStatus === "REJECT - HIGH RISK"
+          ? "badge-danger"
+          : "badge-warning";
+
+      bodyEl.innerHTML = `
+        ${
+          !req
+            ? `
+          <div class="flex flex-wrap gap-2">
+            ${SAMPLE_COMPLIANCE_APPLICATIONS.map(
+              (s, i) => `
+              <button type="button" class="chip ${draftApp.orgName === s.orgName ? "is-active" : ""}" data-comp-preset="${i}">
+                ${escapeHtml(s.label)}
+              </button>
+            `
+            ).join("")}
+          </div>
+        `
+            : ""
+        }
+
+        <!-- Verification Output Header -->
+        <div class="card" style="background:var(--bg-surface-2);padding:14px;">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <div class="text-xs text-muted" style="font-weight:700;">COMPLIANCE REVIEW SUMMARY</div>
+              <h3 class="heading-md mt-1">${escapeHtml(result.orgName)} (${escapeHtml(result.entityType)})</h3>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="badge ${statusCls}">${escapeHtml(result.recommendedStatus)}</span>
+              <span class="badge badge-frost">${result.score}/${result.total} Checks Passed</span>
+            </div>
+          </div>
+
+          <div class="grid-2 mt-3 text-xs text-secondary" style="gap:6px 14px;">
+            <div><strong>Reg / Darpan:</strong> ${escapeHtml(draftApp.regNumber || "Missing")} / ${escapeHtml(draftApp.darpanId || "Missing")}</div>
+            <div><strong>PAN:</strong> <code>${escapeHtml(draftApp.panNumber || "Missing")}</code></div>
+            <div><strong>80G / 12A:</strong> ${escapeHtml(draftApp.cert80g || "N/A")} / ${escapeHtml(draftApp.cert12a || "N/A")}</div>
+            <div><strong>Bank:</strong> ${escapeHtml(draftApp.bankAccountName || "Missing")} (${escapeHtml(draftApp.ifsc || "No IFSC")})</div>
+          </div>
+        </div>
+
+        <!-- Checklist Breakdown -->
+        <div class="flex-col gap-2">
+          <div class="heading-sm">Checklist Breakdown</div>
+          ${result.checklist
+            .map((item) => {
+              const bCls =
+                item.status === "Pass"
+                  ? "badge-success"
+                  : item.status === "Not Applicable"
+                  ? "badge-neutral"
+                  : "badge-danger";
+              const checkIcon = item.status === "Pass" ? "☑" : "☐";
+              return `
+              <div class="card" style="padding:10px 12px;">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                  <strong class="text-sm">${checkIcon} ${escapeHtml(item.key)}</strong>
+                  <span class="badge ${bCls}">${escapeHtml(item.status)}</span>
+                </div>
+                <div class="text-xs text-secondary mt-1">${escapeHtml(item.note)}</div>
+              </div>
+            `;
+            })
+            .join("")}
+        </div>
+
+        <!-- Red Flags & Suggested Action -->
+        <div class="card" style="background:${result.redFlags.length ? "rgba(220,38,38,0.06)" : "rgba(22,163,74,0.08)"};border-color:${result.redFlags.length ? "rgba(220,38,38,0.28)" : "rgba(22,163,74,0.28)"};padding:12px 14px;">
+          <div class="text-sm" style="font-weight:700;">Red Flags / Discrepancies</div>
+          ${
+            result.redFlags.length
+              ? `<ul class="text-xs text-secondary mt-1" style="padding-left:18px;margin-bottom:8px;">
+                  ${result.redFlags.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}
+                 </ul>`
+              : `<p class="text-xs text-secondary mt-1" style="margin-bottom:8px;">None detected across uploaded documents.</p>`
+          }
+          <div class="text-sm" style="font-weight:700;">Suggested Action for Admin</div>
+          <p class="text-xs text-secondary mt-1">${escapeHtml(result.suggestedAction)}</p>
+        </div>
+      `;
+    }
+
+    renderModalBody();
+
+    dlg.element.addEventListener("click", async (evt) => {
+      const presetBtn = evt.target.closest("[data-comp-preset]");
+      if (presetBtn) {
+        const s = SAMPLE_COMPLIANCE_APPLICATIONS[Number(presetBtn.dataset.compPreset)];
+        if (s) {
+          draftApp = { ...s };
+          renderModalBody();
+        }
+        return;
+      }
+
+      if (evt.target.closest("[data-comp-copy]")) {
+        const text = formatComplianceSummaryText(evaluateCompliance(draftApp));
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+        toast({ title: "Verification summary copied", message: "Ready to paste in audit notes.", type: "success" });
+        return;
+      }
+
+      const decideBtn = evt.target.closest("[data-comp-decide]");
+      if (decideBtn && req) {
+        const approve = decideBtn.dataset.compDecide === "true";
+        dlg.close();
+        try {
+          await api.approveShelter(req.requestId, approve);
+          toast({
+            title: approve ? "Shelter approved" : "Shelter rejected",
+            message: `${req.shelterName} (${req.requestId}) is now ${approve ? "APPROVED" : "REJECTED"}.`,
+            type: approve ? "success" : "warning"
+          });
+          await store.syncAll({ silent: true });
+        } catch (err) {
+          toast({ title: "Approval update failed", message: err.message, type: "danger" });
+        }
+        return;
+      }
+
+      if (evt.target.closest("[data-comp-close]")) {
+        dlg.close();
+      }
+    });
+  }
+
   async function runParallelClaimsDemo() {
     demoBusy = true;
     render();
@@ -599,6 +796,20 @@ export function mount(container) {
   }, 220);
 
   async function onClick(e) {
+    if (e.target.closest("[data-open-compliance-tester]")) {
+      openComplianceReviewModal({ initialSampleIdx: 0 });
+      return;
+    }
+
+    const reviewBtn = e.target.closest("[data-review-compliance]");
+    if (reviewBtn) {
+      const req = (store.getState().requests || []).find(
+        (r) => r.requestId === reviewBtn.dataset.reviewCompliance
+      );
+      if (req) openComplianceReviewModal({ req });
+      return;
+    }
+
     const approveBtn = e.target.closest("[data-approve-req]");
     if (approveBtn) {
       const reqId = approveBtn.dataset.approveReq;
