@@ -1,6 +1,6 @@
-/* Blanket Run — Offline App Shell Service Worker */
+/* Blanket Run — Offline App Shell Service Worker (Network-First) */
 
-const CACHE_NAME = "blanket-run-shell-v15";
+const CACHE_NAME = "blanket-run-shell-v16";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -53,18 +53,22 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
+  // Network-first so code updates appear immediately on normal reload,
+  // with cached shell fallback when genuinely offline.
   event.respondWith(
-    caches.match(event.request, { ignoreSearch: true }).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return res;
+    fetch(event.request)
+      .then((res) => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return res;
+      })
+      .catch(() =>
+        caches.match(event.request, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
+          return caches.match("./index.html");
         })
-        .catch(() => caches.match("./index.html"));
-    })
+      )
   );
 });

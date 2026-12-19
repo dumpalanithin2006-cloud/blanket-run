@@ -183,9 +183,14 @@ function triggerCommandPalette() {
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch(() => {
-        // Ignore registration error in unsupported contexts
-      });
+      navigator.serviceWorker
+        .register("./sw.js", { updateViaCache: "none" })
+        .then((reg) => {
+          reg.update().catch(() => {});
+        })
+        .catch(() => {
+          // Ignore registration error in unsupported contexts
+        });
     });
   }
 }
@@ -199,13 +204,21 @@ function bootstrap() {
 
   function syncShell(state) {
     const authed = Boolean(state.authSession);
+    const route = getCurrentRoute();
+
     if (globalOfflineEl) {
       globalOfflineEl.hidden = state.online;
     }
     if (topShellEl) {
-      topShellEl.classList.toggle("is-auth-locked", !authed);
+      topShellEl.classList.toggle("is-auth-locked", !authed && route === "login");
     }
-    const route = getCurrentRoute();
+
+    if (!authed && route !== "login") {
+      renderThemeIcon();
+      navigate("login");
+      return;
+    }
+
     if (authed) {
       renderTopTaskbar(state, route);
       renderNotifications(state, notifOpen);

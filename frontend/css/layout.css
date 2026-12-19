@@ -345,12 +345,19 @@
   align-items: start;
 }
 
-@media (max-width: 1099px) {
+@media (max-width: 1279px) {
   .top-taskbar-inline {
     display: none;
   }
   .top-taskbar-mobile {
     display: flex;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 1099px) {
+  .top-taskbar-mobile {
+    justify-content: flex-start;
   }
   .grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
