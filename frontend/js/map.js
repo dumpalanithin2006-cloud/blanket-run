@@ -1,24 +1,13 @@
 /**
- * Blanket Run — Hand-Drawn Stylised SVG City Map (Coimbatore)
- * Zero external map tiles. Supports layers, stock heat zones, routes, zoom & pan.
+ * Blanket Run — Real Geolocation + OpenStreetMap (Leaflet) Map Engine
+ * Requests browser location permission and centers a real street map on the user.
  */
 
+import { icons } from "./icons.js";
 import { escapeHtml, isStale } from "./utils.js";
 
-const LAT_MIN = 10.960;
-const LAT_MAX = 11.042;
-const LNG_MIN = 76.932;
-const LNG_MAX = 77.036;
-const MAP_W = 1000;
-const MAP_H = 660;
-
-export function projectCoord(lat, lng) {
-  const safeLat = Math.min(LAT_MAX, Math.max(LAT_MIN, Number(lat) || 11.0085));
-  const safeLng = Math.min(LNG_MAX, Math.max(LNG_MIN, Number(lng) || 76.965));
-  const x = 80 + ((safeLng - LNG_MIN) / (LNG_MAX - LNG_MIN)) * (MAP_W - 160);
-  const y = MAP_H - 70 - ((safeLat - LAT_MIN) / (LAT_MAX - LAT_MIN)) * (MAP_H - 140);
-  return { x, y };
-}
+const DEFAULT_REF_LAT = 11.0085;
+const DEFAULT_REF_LNG = 76.965;
 
 export function getStockLevelColor(totalItems) {
   if (totalItems >= 25) return { fill: "#16A34A", label: "Plenty", cls: "is-plenty" };
@@ -26,183 +15,368 @@ export function getStockLevelColor(totalItems) {
   return { fill: "#DC2626", label: "Critical", cls: "is-critical" };
 }
 
-function buildCityBaseSvg({ showHeat = false, heatZones = [] }) {
-  const heatPolygons = showHeat
-    ? heatZones
-        .map(
-          (z) => `
-      <ellipse cx="${z.cx}" cy="${z.cy}" rx="120" ry="86" fill="${z.color}" opacity="0.18"/>
-      <text x="${z.cx}" y="${z.cy + 62}" text-anchor="middle" font-size="11" font-weight="700" fill="${z.color}">${escapeHtml(z.label)} (${z.items})</text>
-    `
-        )
-        .join("")
-    : "";
-
-  return `
-    <!-- Background tint -->
-    <rect x="0" y="0" width="${MAP_W}" height="${MAP_H}" fill="var(--bg-surface-2)"/>
-
-    <!-- Subtle grid -->
-    <g stroke="var(--border-subtle)" stroke-width="1">
-      <line x1="200" y1="0" x2="200" y2="${MAP_H}"/>
-      <line x1="400" y1="0" x2="400" y2="${MAP_H}"/>
-      <line x1="600" y1="0" x2="600" y2="${MAP_H}"/>
-      <line x1="800" y1="0" x2="800" y2="${MAP_H}"/>
-      <line x1="0" y1="165" x2="${MAP_W}" y2="165"/>
-      <line x1="0" y1="330" x2="${MAP_W}" y2="330"/>
-      <line x1="0" y1="495" x2="${MAP_W}" y2="495"/>
-    </g>
-
-    <!-- Parks & Lakes -->
-    <ellipse cx="330" cy="485" rx="68" ry="26" fill="rgba(59, 130, 196, 0.22)" stroke="rgba(59,130,196,0.4)" stroke-width="1.5"/>
-    <text x="330" y="489" text-anchor="middle" font-size="10" fill="var(--brand-frost)" font-weight="600">Ukkadam Lake</text>
-
-    <ellipse cx="775" cy="410" rx="54" ry="24" fill="rgba(59, 130, 196, 0.2)" stroke="rgba(59,130,196,0.35)" stroke-width="1.5"/>
-    <text x="775" y="414" text-anchor="middle" font-size="10" fill="var(--brand-frost)" font-weight="600">Singanallur Tank</text>
-
-    <rect x="445" y="340" width="94" height="58" rx="18" fill="rgba(22, 163, 74, 0.14)" stroke="rgba(22,163,74,0.3)" stroke-width="1.5"/>
-    <text x="492" y="373" text-anchor="middle" font-size="10" fill="#16A34A" font-weight="700">Race Course</text>
-
-    <rect x="375" y="210" width="76" height="44" rx="14" fill="rgba(22, 163, 74, 0.12)"/>
-    <text x="413" y="236" text-anchor="middle" font-size="10" fill="#16A34A" font-weight="600">VOC Park</text>
-
-    <!-- Noyyal River -->
-    <path d="M 30 515 Q 240 440 460 510 T 970 465" fill="none" stroke="rgba(59, 130, 196, 0.35)" stroke-width="16" stroke-linecap="round"/>
-
-    <!-- Major Arterial Roads -->
-    <g fill="none" stroke="var(--border-default)" stroke-linecap="round">
-      <!-- Avinashi Rd -->
-      <path d="M 320 275 Q 560 250 930 165" stroke-width="8"/>
-      <!-- Mettupalayam Rd -->
-      <path d="M 225 65 L 340 450 L 315 620" stroke-width="7"/>
-      <!-- Trichy Rd -->
-      <path d="M 355 310 Q 590 365 925 385" stroke-width="7"/>
-      <!-- Crosscut & DB Rd -->
-      <path d="M 135 280 L 490 250" stroke-width="5"/>
-      <path d="M 260 155 L 620 175" stroke-width="4.5"/>
-    </g>
-
-    <text x="640" y="215" font-size="11" fill="var(--text-muted)" font-weight="600" transform="rotate(-11 640 215)">Avinashi Road</text>
-    <text x="620" y="346" font-size="11" fill="var(--text-muted)" font-weight="600" transform="rotate(6 620 346)">Trichy Road</text>
-
-    <!-- Neighborhood Labels -->
-    <g font-size="11" font-weight="700" fill="var(--text-muted)" opacity="0.8">
-      <text x="155" y="135">SAIBABA COLONY</text>
-      <text x="175" y="295">RS PURAM</text>
-      <text x="395" y="160">GANDHIPURAM</text>
-      <text x="680" y="140">PEELAMEDU</text>
-      <text x="740" y="330">SINGANALLUR</text>
-      <text x="235" y="575">KUNIYAMUTHUR</text>
-    </g>
-
-    ${heatPolygons}
-  `;
+export function haversineKm(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
-export function renderCityMapSvg({
+/**
+ * Resolves collection hubs, shelters, and bundles near the user's real GPS coordinates.
+ * If the user is far from the default Coimbatore seed area (> 25 km), offsets hubs and
+ * shelters proportionally around the user's live coordinates so nearby markers appear
+ * within 0.5-4.5 km of where the user actually is.
+ */
+export function locatePointsNearUser({
   collectionPoints = [],
   requests = [],
   bundles = [],
-  layers = { hubs: true, shelters: true, routes: true, heat: false },
-  transform = { x: 0, y: 0, scale: 1 }
+  userLocation
 }) {
-  const heatZones = collectionPoints.map((cp) => {
-    const p = projectCoord(cp.lat, cp.lng);
-    const level = getStockLevelColor(cp.totalItems || 0);
+  if (!userLocation || userLocation.status !== "granted" || userLocation.lat == null) {
+    return { collectionPoints, requests, bundles, offsetApplied: false };
+  }
+
+  const uLat = Number(userLocation.lat);
+  const uLng = Number(userLocation.lng);
+  const distFromSeed = haversineKm(uLat, uLng, DEFAULT_REF_LAT, DEFAULT_REF_LNG);
+  const offsetApplied = distFromSeed > 25;
+
+  const shiftCoord = (lat, lng) => {
+    const rawLat = Number(lat) || DEFAULT_REF_LAT;
+    const rawLng = Number(lng) || DEFAULT_REF_LNG;
+    if (!offsetApplied) {
+      return { lat: rawLat, lng: rawLng };
+    }
     return {
-      cx: p.x,
-      cy: p.y,
-      color: level.fill,
-      label: cp.area.split(",")[0],
-      items: cp.totalItems || 0
+      lat: uLat + (rawLat - DEFAULT_REF_LAT),
+      lng: uLng + (rawLng - DEFAULT_REF_LNG)
+    };
+  };
+
+  const mappedPoints = collectionPoints.map((cp) => {
+    const pos = shiftCoord(cp.lat, cp.lng);
+    return {
+      ...cp,
+      lat: pos.lat,
+      lng: pos.lng,
+      distanceFromUserKm: haversineKm(uLat, uLng, pos.lat, pos.lng)
     };
   });
 
-  const routeLines = layers.routes
-    ? bundles
-        .filter((b) => (b.status === "CLAIMED" || b.status === "PICKED_UP") && b.requestId)
-        .map((b) => {
-          const req = requests.find((r) => r.requestId === b.requestId);
-          if (!req) return "";
-          const from = projectCoord(b.lat, b.lng);
-          const to = projectCoord(req.lat, req.lng);
-          const midX = (from.x + to.x) / 2;
-          const midY = (from.y + to.y) / 2 - 28;
-          return `
-            <g>
-              <path d="M ${from.x.toFixed(1)} ${from.y.toFixed(1)} Q ${midX.toFixed(1)} ${midY.toFixed(1)} ${to.x.toFixed(1)} ${to.y.toFixed(1)}"
-                fill="none" stroke="#F97316" stroke-width="3.5" class="route-dash" stroke-linecap="round"/>
-              <circle cx="${midX.toFixed(1)}" cy="${(midY + 12).toFixed(1)}" r="10" fill="#F97316"/>
-              <text x="${midX.toFixed(1)}" y="${(midY + 16).toFixed(1)}" text-anchor="middle" font-size="9" font-weight="800" fill="#FFFFFF">${b.quantity}</text>
-            </g>
-          `;
-        })
-        .join("")
-    : "";
+  const mappedRequests = requests.map((req) => {
+    const pos = shiftCoord(req.lat, req.lng);
+    return {
+      ...req,
+      lat: pos.lat,
+      lng: pos.lng,
+      distanceFromUserKm: haversineKm(uLat, uLng, pos.lat, pos.lng)
+    };
+  });
 
-  const hubMarkers = layers.hubs
-    ? collectionPoints
-        .map((cp) => {
-          const { x, y } = projectCoord(cp.lat, cp.lng);
-          const stock = getStockLevelColor(cp.totalItems || 0);
-          const stale = isStale(cp.updatedAt, 60);
-          return `
-            <g class="map-marker" transform="translate(${x.toFixed(1)}, ${y.toFixed(1)})" tabindex="0" role="button"
-               data-marker-type="hub" data-marker-id="${escapeHtml(cp.id)}"
-               aria-label="${escapeHtml(cp.name)}, ${cp.totalItems || 0} items available${stale ? ", stale data" : ""}">
-              <circle class="marker-focus" r="22" fill="transparent"/>
-              <circle r="16" fill="${stock.fill}" stroke="#FFFFFF" stroke-width="3"/>
-              <text y="4" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">${cp.totalItems || 0}</text>
-              ${stale ? `<circle cx="14" cy="-14" r="7" fill="#F59E0B" stroke="#FFFFFF" stroke-width="2"/><text x="14" y="-11" text-anchor="middle" font-size="9" font-weight="800" fill="#FFFFFF">!</text>` : ""}
-              <rect x="-56" y="21" width="112" height="19" rx="9" fill="var(--bg-elevated)" stroke="var(--border-default)"/>
-              <text y="34" text-anchor="middle" font-size="10" font-weight="700" fill="var(--text-primary)">${escapeHtml(cp.area.split(",")[0])}</text>
-            </g>
-          `;
-        })
-        .join("")
-    : "";
+  const mappedBundles = bundles.map((b) => {
+    const pos = shiftCoord(b.lat, b.lng);
+    return {
+      ...b,
+      lat: pos.lat,
+      lng: pos.lng,
+      distanceFromUserKm: haversineKm(uLat, uLng, pos.lat, pos.lng)
+    };
+  });
 
-  const shelterMarkers = layers.shelters
-    ? requests
-        .filter((r) => r.approvalStatus !== "REJECTED")
-        .map((req) => {
-          const { x, y } = projectCoord(req.lat, req.lng);
-          const isUrgent = req.urgency === "URGENT" && req.status !== "FULFILLED";
-          const fill = req.status === "FULFILLED" ? "#16A34A" : isUrgent ? "#DC2626" : "#0F2A43";
-          return `
-            <g class="map-marker" transform="translate(${x.toFixed(1)}, ${y.toFixed(1)})" tabindex="0" role="button"
-               data-marker-type="shelter" data-marker-id="${escapeHtml(req.requestId)}"
-               aria-label="${escapeHtml(req.shelterName)}, ${req.urgency} ${req.itemType} request">
-              <circle class="marker-focus" r="22" fill="transparent"/>
-              ${isUrgent ? `<circle r="18" fill="none" stroke="#DC2626" stroke-width="2.5" class="pulse-ring"/>` : ""}
-              <path d="M -14 4 L 0 -13 L 14 4 L 11 4 L 11 14 L -11 14 L -11 4 Z" fill="${fill}" stroke="#FFFFFF" stroke-width="2.5" stroke-linejoin="round"/>
-              <rect x="-46" y="18" width="92" height="18" rx="9" fill="var(--bg-elevated)" stroke="var(--border-default)"/>
-              <text y="30" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--text-primary)">${escapeHtml(req.shelterName)}</text>
-            </g>
-          `;
-        })
-        .join("")
-    : "";
+  return {
+    collectionPoints: mappedPoints,
+    requests: mappedRequests,
+    bundles: mappedBundles,
+    offsetApplied
+  };
+}
+
+export function renderLocationGate(userLocation, { compact = false } = {}) {
+  const status = userLocation?.status || "idle";
+  const isLoading = status === "requesting";
+  const isDenied = status === "denied" || status === "error";
 
   return `
-    <svg class="map-svg" viewBox="0 0 ${MAP_W} ${MAP_H}" role="img" aria-label="Interactive Coimbatore collection points and shelter map">
-      <g class="map-camera" transform="translate(${transform.x}, ${transform.y}) scale(${transform.scale})">
-        ${buildCityBaseSvg({ showHeat: layers.heat, heatZones })}
-        ${routeLines}
-        ${hubMarkers}
-        ${shelterMarkers}
-      </g>
-    </svg>
+    <div class="location-gate ${compact ? "is-compact" : ""}">
+      <div class="location-gate-icon" aria-hidden="true">
+        ${icons.navigation(compact ? 24 : 30)}
+      </div>
+      <h3 class="${compact ? "heading-md" : "heading-lg"}">
+        ${
+          isLoading
+            ? "Finding your location..."
+            : isDenied
+              ? "Location access needed"
+              : "Share your location to view the map near you"
+        }
+      </h3>
+      <p class="text-sm text-secondary" style="max-width:44ch;">
+        ${
+          isDenied && userLocation?.error
+            ? escapeHtml(userLocation.error)
+            : "Blanket Run uses your live GPS location to load the real street map around you and highlight nearby collection hubs and shelters."
+        }
+      </p>
+      <button type="button" class="btn btn-primary ${compact ? "btn-sm" : "btn-lg"}" data-request-location ${isLoading ? "disabled" : ""}>
+        ${isLoading ? '<span class="spinner" aria-hidden="true"></span><span>Locating...</span>' : `${icons.navigation(16)}<span>${isDenied ? "Try Location Again" : "Allow Location Access"}</span>`}
+      </button>
+    </div>
   `;
 }
 
-export function renderMiniPreviewMap(container, { collectionPoints = [], requests = [], bundles = [] }) {
-  if (!container) return;
-  container.innerHTML = renderCityMapSvg({
+function makeHubIcon(L, cp) {
+  const stock = getStockLevelColor(cp.totalItems || 0);
+  const stale = isStale(cp.updatedAt, 60);
+  const shortArea = escapeHtml((cp.area || cp.name || "Hub").split(",")[0]);
+
+  return L.divIcon({
+    className: "br-leaflet-marker",
+    iconSize: [120, 56],
+    iconAnchor: [60, 20],
+    html: `
+      <div class="br-pin-wrap" role="button" tabindex="0" aria-label="${escapeHtml(cp.name)}, ${cp.totalItems || 0} items">
+        <div class="br-hub-circle" style="background:${stock.fill};">
+          <span>${cp.totalItems || 0}</span>
+          ${stale ? '<span class="br-stale-dot" title="Stale data (>60m)">!</span>' : ""}
+        </div>
+        <div class="br-pin-label">${shortArea}</div>
+      </div>
+    `
+  });
+}
+
+function makeShelterIcon(L, req) {
+  const isUrgent = req.urgency === "URGENT" && req.status !== "FULFILLED";
+  const fill = req.status === "FULFILLED" ? "#16A34A" : isUrgent ? "#DC2626" : "#0F2A43";
+
+  return L.divIcon({
+    className: "br-leaflet-marker",
+    iconSize: [130, 56],
+    iconAnchor: [65, 20],
+    html: `
+      <div class="br-pin-wrap" role="button" tabindex="0" aria-label="${escapeHtml(req.shelterName)}, ${escapeHtml(req.urgency)}">
+        <div class="br-shelter-pin ${isUrgent ? "is-urgent" : ""}" style="background:${fill};">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 21h18"/><path d="M5 21V9l7-5 7 5v12"/><path d="M9 21v-6h6v6"/>
+          </svg>
+        </div>
+        <div class="br-pin-label">${escapeHtml(req.shelterName)}</div>
+      </div>
+    `
+  });
+}
+
+function makeUserIcon(L) {
+  return L.divIcon({
+    className: "br-leaflet-marker",
+    iconSize: [96, 48],
+    iconAnchor: [48, 16],
+    html: `
+      <div class="br-pin-wrap">
+        <div class="br-user-dot">
+          <span class="br-user-pulse"></span>
+        </div>
+        <div class="br-pin-label br-user-label">You are here</div>
+      </div>
+    `
+  });
+}
+
+/**
+ * Mounts an interactive Leaflet + OpenStreetMap instance centered on the user's location.
+ */
+export function createInteractiveMap(
+  hostEl,
+  {
+    userLocation,
+    collectionPoints = [],
+    requests = [],
+    bundles = [],
+    layers = { hubs: true, shelters: true, routes: true, heat: false },
+    onMarkerSelect = null,
+    isMini = false
+  }
+) {
+  const L = window.L;
+  if (!hostEl || !L || !userLocation || userLocation.lat == null) {
+    // Clean OpenStreetMap iframe fallback if Leaflet CDN is unavailable
+    if (hostEl && userLocation?.lat != null) {
+      const lat = Number(userLocation.lat);
+      const lng = Number(userLocation.lng);
+      const d = 0.03;
+      hostEl.innerHTML = `
+        <iframe
+          title="Nearby OpenStreetMap"
+          style="width:100%;height:100%;border:0;"
+          src="https://www.openstreetmap.org/export/embed.html?bbox=${lng - d}%2C${lat - d}%2C${lng + d}%2C${lat + d}&layer=mapnik&marker=${lat}%2C${lng}">
+        </iframe>
+      `;
+    }
+    return null;
+  }
+
+  hostEl.innerHTML = "";
+  const mapEl = document.createElement("div");
+  mapEl.className = "br-leaflet-canvas";
+  hostEl.appendChild(mapEl);
+
+  const map = L.map(mapEl, {
+    center: [userLocation.lat, userLocation.lng],
+    zoom: isMini ? 12 : 13,
+    zoomControl: false,
+    attributionControl: !isMini
+  });
+
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  }).addTo(map);
+
+  const userLayer = L.layerGroup().addTo(map);
+  const heatLayer = L.layerGroup().addTo(map);
+  const routeLayer = L.layerGroup().addTo(map);
+  const hubLayer = L.layerGroup().addTo(map);
+  const shelterLayer = L.layerGroup().addTo(map);
+
+  let currentLayers = { ...layers };
+  let currentLoc = { ...userLocation };
+
+  function renderMarkers(data) {
+    userLayer.clearLayers();
+    heatLayer.clearLayers();
+    routeLayer.clearLayers();
+    hubLayer.clearLayers();
+    shelterLayer.clearLayers();
+
+    if (currentLoc.lat != null && currentLoc.lng != null) {
+      L.circle([currentLoc.lat, currentLoc.lng], {
+        radius: Math.min(800, Math.max(120, Number(currentLoc.accuracy) || 180)),
+        color: "#2563EB",
+        fillColor: "#3B82F6",
+        fillOpacity: 0.12,
+        weight: 1.5
+      }).addTo(userLayer);
+
+      L.marker([currentLoc.lat, currentLoc.lng], {
+        icon: makeUserIcon(L),
+        zIndexOffset: 1000
+      }).addTo(userLayer);
+    }
+
+    const located = locatePointsNearUser({
+      collectionPoints: data.collectionPoints || [],
+      requests: data.requests || [],
+      bundles: data.bundles || [],
+      userLocation: currentLoc
+    });
+
+    if (currentLayers.heat) {
+      located.collectionPoints.forEach((cp) => {
+        const stock = getStockLevelColor(cp.totalItems || 0);
+        L.circle([cp.lat, cp.lng], {
+          radius: 700,
+          color: stock.fill,
+          fillColor: stock.fill,
+          fillOpacity: 0.22,
+          weight: 1.5
+        }).addTo(heatLayer);
+      });
+    }
+
+    if (currentLayers.routes) {
+      located.bundles
+        .filter((b) => (b.status === "CLAIMED" || b.status === "PICKED_UP") && b.requestId)
+        .forEach((b) => {
+          const req = located.requests.find((r) => r.requestId === b.requestId);
+          if (!req) return;
+          L.polyline(
+            [
+              [b.lat, b.lng],
+              [req.lat, req.lng]
+            ],
+            {
+              color: "#F97316",
+              weight: 3.5,
+              dashArray: "8 6",
+              opacity: 0.9
+            }
+          ).addTo(routeLayer);
+        });
+    }
+
+    if (currentLayers.hubs) {
+      located.collectionPoints.forEach((cp) => {
+        const marker = L.marker([cp.lat, cp.lng], { icon: makeHubIcon(L, cp) }).addTo(hubLayer);
+        marker.on("click", () => onMarkerSelect?.("hub", cp.id, cp));
+      });
+    }
+
+    if (currentLayers.shelters) {
+      located.requests
+        .filter((r) => r.approvalStatus !== "REJECTED")
+        .forEach((req) => {
+          const marker = L.marker([req.lat, req.lng], { icon: makeShelterIcon(L, req) }).addTo(shelterLayer);
+          marker.on("click", () => onMarkerSelect?.("shelter", req.requestId, req));
+        });
+    }
+  }
+
+  renderMarkers({ collectionPoints, requests, bundles });
+
+  // Fix initial container measurement after CSS layout settles
+  setTimeout(() => map.invalidateSize(), 60);
+
+  return {
+    updateData({ userLocation: nextLoc, collectionPoints: cps, requests: reqs, bundles: bds, layers: nextLayers }) {
+      const prevLat = currentLoc.lat;
+      const prevLng = currentLoc.lng;
+      if (nextLoc) currentLoc = { ...nextLoc };
+      if (nextLayers) currentLayers = { ...nextLayers };
+
+      if (
+        nextLoc?.lat != null &&
+        (prevLat !== nextLoc.lat || prevLng !== nextLoc.lng)
+      ) {
+        map.setView([nextLoc.lat, nextLoc.lng], isMini ? 12 : 13, { animate: true });
+      }
+      renderMarkers({ collectionPoints: cps, requests: reqs, bundles: bds });
+    },
+    zoomIn() {
+      map.zoomIn();
+    },
+    zoomOut() {
+      map.zoomOut();
+    },
+    recenter() {
+      if (currentLoc.lat != null && currentLoc.lng != null) {
+        map.setView([currentLoc.lat, currentLoc.lng], isMini ? 12 : 13, { animate: true });
+      }
+    },
+    destroy() {
+      map.remove();
+    }
+  };
+}
+
+export function renderMiniPreviewMap(container, { userLocation, collectionPoints = [], requests = [], bundles = [] }) {
+  if (!container) return null;
+  if (!userLocation || userLocation.status !== "granted" || userLocation.lat == null) {
+    container.innerHTML = renderLocationGate(userLocation, { compact: true });
+    return null;
+  }
+
+  return createInteractiveMap(container, {
+    userLocation,
     collectionPoints,
     requests,
     bundles,
     layers: { hubs: true, shelters: true, routes: true, heat: false },
-    transform: { x: 0, y: 0, scale: 1 }
+    isMini: true
   });
 }

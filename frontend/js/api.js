@@ -1,68 +1,26 @@
 /**
  * Blanket Run — Unified API Layer (ES Module)
- * Pages and stores must use ONLY these functions, never fetch() directly.
- *
- * ============================================================================
- * REAL BACKEND ENDPOINT CONTRACT (AWS API Gateway / Lambda / DynamoDB)
- * Set USE_MOCK = false and API_BASE_URL = "https://..." in js/config.js.
- * ============================================================================
- *
- * 1. POST /donations
- *    Request:  { donorName: string, location: string, itemType: "Blankets"|"Jackets", quantity: number }
- *    Response: { donationId, donorName, location, itemType, quantity, collectionPoint, createdAt }
- *
- * 2. GET /donations
- *    Response: Array<Donation>
- *
- * 3. POST /requests
- *    Request:  { shelterName: string, location: string, itemType: "Blankets"|"Jackets", quantity: number, urgency: "LOW"|"MEDIUM"|"URGENT" }
- *    Response: { requestId, shelterName, location, itemType, quantity, previousQuantity, needsReview, approvalStatus: "PENDING", urgency, status: "OPEN", fulfilledQuantity: 0, lat, lng, createdAt, updatedAt }
- *
- * 4. GET /requests
- *    Response: Array<Request>
- *
- * 5. PUT /requests/{id}
- *    Request:  { quantity?: number, urgency?: "LOW"|"MEDIUM"|"URGENT" }
- *    Response: Updated Request (backend stores previousQuantity and sets needsReview = true on linked CLAIMED/PICKED_UP bundles)
- *
- * 6. POST /requests/{id}/approval
- *    Request:  { approve: boolean }
- *    Response: Updated Request with approvalStatus: "APPROVED" | "REJECTED"
- *
- * 7. GET /bundles
- *    Response: Array<{ bundleId, collectionPoint, itemType, quantity, status, volunteerName, holdExpiresAt, updatedAt, distanceKm, lat, lng, requestId, shelterName, shelterLocation, urgency, needsReview, previousQuantity, newQuantity }>
- *
- * 8. POST /bundles/{id}/claim   (idempotent via requestToken)
- *    Request:  { volunteerName: string, requestToken: string }
- *    Success (200): { bundleId, volunteerName, status: "CLAIMED", holdExpiresAt, bundle }
- *    Conflict (409): { code: "ALREADY_CLAIMED", claimedBy: string, message: string }
- *
- * 9. POST /bundles/{id}/pickup
- *    Request:  {}
- *    Response: Updated Bundle with status: "PICKED_UP"
- *
- * 10. POST /bundles/{id}/deliver
- *     Request:  {}
- *     Response: Updated Bundle with status: "DELIVERED" (and updates linked Request fulfilledQuantity/status)
- *
- * 11. POST /bundles/{id}/acknowledge
- *     Request:  {}
- *     Response: Updated Bundle with needsReview: false
- *
- * 12. GET /stats
- *     Response: { blanketsDonated, jacketsDonated, totalDonated, deliveriesDone, claimedPickups, openRequests, pendingApprovals, activeVolunteers, collectionPoints, volunteers }
- *
- * 13. GET /audit
- *     Response: Array<{ id, type, actor, message, targetId, timestamp }>
- * ============================================================================
+ * Supports:
+ *  - "mock"        : In-browser localStorage simulation
+ *  - "node-dryrun" : Local Node HTTP backend (http://127.0.0.1:4000)
+ *  - "java-aws"    : Teammate's Java 17 AWS Lambda / SAM backend (blanket-run-backend)
  */
 
-import { USE_MOCK, API_BASE_URL } from "./config.js";
+import { API_MODE, USE_MOCK, API_BASE_URL } from "./config.js";
 import { mockBackend } from "./mock-backend.js";
-import { getQueryParam } from "./utils.js";
+import { getQueryParam, uuid } from "./utils.js";
 
 const REQUEST_TIMEOUT_MS = 10000;
 const MAX_IDEMPOTENT_RETRIES = 3;
+
+let geoProvider = () => null;
+let volunteerNameProvider = () => "Ravi";
+const localJavaDonations = [];
+
+export function registerContextProviders({ getGeo, getVolunteerName }) {
+  if (typeof getGeo === "function") geoProvider = getGeo;
+  if (typeof getVolunteerName === "function") volunteerNameProvider = getVolunteerName;
+}
 
 function isOfflineForced() {
   return getQueryParam("offline") === "1" || (typeof navigator !== "undefined" && navigator.onLine === false);
@@ -70,6 +28,12 @@ function isOfflineForced() {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function buildGeoQuery() {
+  const g = geoProvider();
+  if (!g || g.status !== "granted" || g.lat == null || g.lng == null) return "";
+  return `?lat=${encodeURIComponent(g.lat)}&lng=${encodeURIComponent(g.lng)}`;
 }
 
 async function fetchWithTimeout(path, options = {}) {
@@ -115,16 +79,22 @@ async function fetchWithTimeout(path, options = {}) {
     }
 
     if (!res.ok) {
-      const msg = (payload && (payload.message || payload.error)) || `Request failed with status ${res.status}`;
+      const apiErr = payload?.error;
+      const rawCode = apiErr?.code || payload?.code;
+      const msg =
+        apiErr?.message ||
+        payload?.message ||
+        payload?.error ||
+        `Request failed with status ${res.status}`;
       const err = new Error(msg);
       err.status = res.status;
-      if (payload?.code) err.code = payload.code;
+      err.code = rawCode === "PICKUP_ALREADY_CLAIMED" ? "ALREADY_CLAIMED" : rawCode;
       if (payload?.claimedBy) err.claimedBy = payload.claimedBy;
       err.data = payload;
       throw err;
     }
 
-    return payload;
+    return payload && typeof payload === "object" && "data" in payload ? payload.data : payload;
   } catch (err) {
     if (err.name === "AbortError") {
       const timeoutErr = new Error("Request timed out after 10 seconds.");
@@ -163,8 +133,75 @@ async function requestJson(path, options = {}) {
   throw lastError;
 }
 
+// ---- Java AWS Backend Adapters (blanket-run-backend) ----
+const JAVA_FALLBACK_COORDS = [
+  { lat: 11.0085, lng: 76.9510 },
+  { lat: 11.0168, lng: 76.9674 },
+  { lat: 11.0247, lng: 77.0028 },
+  { lat: 10.9985, lng: 76.9742 },
+  { lat: 11.0282, lng: 76.9435 }
+];
+
+function mapJavaPickup(p, idx = 0) {
+  const coords = JAVA_FALLBACK_COORDS[idx % JAVA_FALLBACK_COORDS.length];
+  const itemsText = Array.isArray(p.items) ? p.items.join(", ") : "";
+  const isJacket = `${itemsText} ${p.title || ""}`.toLowerCase().includes("jacket") ||
+    `${itemsText} ${p.title || ""}`.toLowerCase().includes("coat");
+  const expiresMs = p.claimExpiresAt ? Number(p.claimExpiresAt) * 1000 : null;
+
+  return {
+    bundleId: p.pickupId,
+    collectionPoint: p.location || p.title || "Collection Hub",
+    itemType: isJacket ? "Jackets" : "Blankets",
+    quantity: Number(p.quantity || 1),
+    status: p.status === "CONFIRMED" ? "DELIVERED" : p.status,
+    volunteerName: p.claimedBy || null,
+    holdExpiresAt: expiresMs,
+    updatedAt: p.updatedAt ? Date.parse(p.updatedAt) : Date.now(),
+    distanceKm: Number((1.2 + (idx % 4) * 0.7).toFixed(1)),
+    lat: coords.lat,
+    lng: coords.lng,
+    requestId: null,
+    shelterName: p.title || "Partner Shelter",
+    shelterLocation: p.location || "",
+    urgency: "MEDIUM",
+    needsReview: false,
+    previousQuantity: null,
+    newQuantity: null,
+    description: p.description || ""
+  };
+}
+
+function mapJavaShelterRequest(r, idx = 0) {
+  const coords = JAVA_FALLBACK_COORDS[(idx + 1) % JAVA_FALLBACK_COORDS.length];
+  const isJacket = String(r.itemNeeded || "").toLowerCase().includes("jacket") ||
+    String(r.itemNeeded || "").toLowerCase().includes("coat");
+  const status = r.status === "CLOSED" ? "FULFILLED" : r.status || "OPEN";
+  return {
+    requestId: r.id,
+    shelterName: r.shelterName,
+    location: r.notes || "Local Area",
+    itemType: isJacket ? "Jackets" : "Blankets",
+    quantity: Number(r.quantity || 0),
+    previousQuantity: null,
+    needsReview: false,
+    approvalStatus: "APPROVED",
+    urgency: r.urgency === "HIGH" ? "URGENT" : r.urgency || "MEDIUM",
+    status,
+    fulfilledQuantity: status === "FULFILLED" ? Number(r.quantity || 0) : 0,
+    lat: coords.lat,
+    lng: coords.lng,
+    createdAt: r.createdAt ? Date.parse(r.createdAt) : Date.now(),
+    updatedAt: r.updatedAt ? Date.parse(r.updatedAt) : Date.now()
+  };
+}
+
 export function isMockMode() {
   return Boolean(USE_MOCK);
+}
+
+export function getApiMode() {
+  return API_MODE;
 }
 
 export function subscribeToUpdates(callback) {
@@ -183,26 +220,80 @@ export function checkExpiredHolds() {
 
 export async function createDonation(d) {
   if (USE_MOCK) return mockBackend.createDonation(d);
+  if (API_MODE === "java-aws") {
+    const qty = Number(d.quantity || 1);
+    const amount = Number(d.amount || qty * 250);
+    const created = await requestJson("/donate", {
+      method: "POST",
+      body: {
+        donorName: d.donorName,
+        amount,
+        message: `${qty} ${d.itemType || "Blankets"} at ${d.location || "Collection Hub"}`
+      }
+    });
+    const record = {
+      donationId: created?.donationId || `DON-${uuid().slice(0, 6)}`,
+      donorName: created?.donorName || d.donorName,
+      location: d.location || "Local Hub",
+      itemType: d.itemType || "Blankets",
+      quantity: qty,
+      collectionPoint: d.location || "Local Hub",
+      createdAt: created?.createdAt ? Date.parse(created.createdAt) : Date.now()
+    };
+    localJavaDonations.unshift(record);
+    return record;
+  }
   return requestJson("/donations", { method: "POST", body: d });
 }
 
 export async function listDonations() {
   if (USE_MOCK) return mockBackend.listDonations();
+  if (API_MODE === "java-aws") return [...localJavaDonations];
   return requestJson("/donations");
 }
 
 export async function createRequest(r) {
   if (USE_MOCK) return mockBackend.createRequest(r);
+  if (API_MODE === "java-aws") {
+    const created = await requestJson("/shelter-requests", {
+      method: "POST",
+      body: {
+        shelterName: r.shelterName,
+        itemNeeded: r.itemType || "Blankets",
+        quantity: Number(r.quantity || 1),
+        urgency: r.urgency === "URGENT" ? "HIGH" : r.urgency || "MEDIUM",
+        notes: r.location || ""
+      }
+    });
+    return mapJavaShelterRequest(created);
+  }
   return requestJson("/requests", { method: "POST", body: r });
 }
 
 export async function listRequests() {
   if (USE_MOCK) return mockBackend.listRequests();
-  return requestJson("/requests");
+  if (API_MODE === "java-aws") {
+    const rows = await requestJson("/shelter-requests");
+    return (rows || []).map(mapJavaShelterRequest);
+  }
+  return requestJson(`/requests${buildGeoQuery()}`);
 }
 
 export async function updateRequest(id, changes) {
   if (USE_MOCK) return mockBackend.updateRequest(id, changes);
+  if (API_MODE === "java-aws") {
+    const updated = await requestJson(`/shelter-requests/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: {
+        quantity: changes.quantity !== undefined ? Number(changes.quantity) : undefined,
+        urgency: changes.urgency === "URGENT" ? "HIGH" : changes.urgency,
+        status: changes.status,
+        notes: changes.notes
+      },
+      idempotent: true
+    });
+    return mapJavaShelterRequest(updated);
+  }
   return requestJson(`/requests/${encodeURIComponent(id)}`, {
     method: "PUT",
     body: changes,
@@ -212,6 +303,9 @@ export async function updateRequest(id, changes) {
 
 export async function approveShelter(id, approve) {
   if (USE_MOCK) return mockBackend.approveShelter(id, approve);
+  if (API_MODE === "java-aws") {
+    return updateRequest(id, { status: approve ? "OPEN" : "CLOSED" });
+  }
   return requestJson(`/requests/${encodeURIComponent(id)}/approval`, {
     method: "POST",
     body: { approve: Boolean(approve) }
@@ -220,11 +314,28 @@ export async function approveShelter(id, approve) {
 
 export async function listBundles() {
   if (USE_MOCK) return mockBackend.listBundles();
-  return requestJson("/bundles");
+  if (API_MODE === "java-aws") {
+    const rows = await requestJson("/pickups");
+    return (rows || []).map(mapJavaPickup);
+  }
+  return requestJson(`/bundles${buildGeoQuery()}`);
 }
 
 export async function claimBundle(id, volunteerName, requestToken) {
   if (USE_MOCK) return mockBackend.claimBundle(id, volunteerName, requestToken);
+  if (API_MODE === "java-aws") {
+    const res = await requestJson("/claim", {
+      method: "POST",
+      body: { pickupId: id, volunteerName },
+      idempotent: true
+    });
+    return {
+      bundleId: res.pickupId || id,
+      volunteerName: res.claimedBy || volunteerName,
+      status: res.status || "CLAIMED",
+      holdExpiresAt: res.claimExpiresAt ? Number(res.claimExpiresAt) * 1000 : Date.now() + 15 * 60 * 1000
+    };
+  }
   return requestJson(`/bundles/${encodeURIComponent(id)}/claim`, {
     method: "POST",
     body: { volunteerName, requestToken },
@@ -234,35 +345,115 @@ export async function claimBundle(id, volunteerName, requestToken) {
 
 export async function confirmPickup(id) {
   if (USE_MOCK) return mockBackend.confirmPickup(id);
+  if (API_MODE === "java-aws") {
+    const res = await requestJson("/confirm-pickup", {
+      method: "POST",
+      body: { pickupId: id, volunteerName: volunteerNameProvider() }
+    });
+    return mapJavaPickup({ ...res, status: "CONFIRMED" });
+  }
   return requestJson(`/bundles/${encodeURIComponent(id)}/pickup`, {
     method: "POST",
     body: {}
   });
 }
 
-export async function deliverBundle(id) {
-  if (USE_MOCK) return mockBackend.deliverBundle(id);
+export async function releaseBundle(id, volunteerName) {
+  if (USE_MOCK) return mockBackend.releaseBundle?.(id, volunteerName) ?? null;
+  if (API_MODE === "java-aws") {
+    const res = await requestJson("/release", {
+      method: "POST",
+      body: { pickupId: id, volunteerName: volunteerName || volunteerNameProvider() }
+    });
+    return mapJavaPickup({ ...res, status: "AVAILABLE" });
+  }
+  return requestJson(`/bundles/${encodeURIComponent(id)}/release`, {
+    method: "POST",
+    body: { volunteerName: volunteerName || volunteerNameProvider() }
+  });
+}
+
+export async function deliverBundle(id, proof = null) {
+  if (USE_MOCK) return mockBackend.deliverBundle(id, proof);
+  if (API_MODE === "java-aws") {
+    const confirmed = await confirmPickup(id);
+    return proof ? { ...confirmed, deliveryPhoto: proof } : confirmed;
+  }
   return requestJson(`/bundles/${encodeURIComponent(id)}/deliver`, {
     method: "POST",
-    body: {}
+    body: proof ? { proof } : {}
+  });
+}
+
+export async function uploadDeliveryProof(id, proof) {
+  if (USE_MOCK) return mockBackend.uploadDeliveryProof(id, proof);
+  if (API_MODE === "java-aws") {
+    return { bundleId: id, deliveryPhoto: proof };
+  }
+  return requestJson(`/bundles/${encodeURIComponent(id)}/proof`, {
+    method: "POST",
+    body: proof
   });
 }
 
 export async function acknowledgeReview(id) {
   if (USE_MOCK) return mockBackend.acknowledgeReview(id);
+  if (API_MODE === "java-aws") {
+    return { bundleId: id, needsReview: false };
+  }
   return requestJson(`/bundles/${encodeURIComponent(id)}/acknowledge`, {
     method: "POST",
     body: {}
   });
 }
 
+export async function updateVolunteerLocation(payload) {
+  if (USE_MOCK || API_MODE === "java-aws") return null;
+  return requestJson("/volunteers/location", {
+    method: "POST",
+    body: payload
+  });
+}
+
 export async function getStats() {
   if (USE_MOCK) return mockBackend.getStats();
-  return requestJson("/stats");
+  if (API_MODE === "java-aws") {
+    const [bundles, requests] = await Promise.all([listBundles(), listRequests()]);
+    const blanketsDonated = bundles
+      .filter((b) => b.itemType === "Blankets")
+      .reduce((s, b) => s + Number(b.quantity || 0), 0);
+    const jacketsDonated = bundles
+      .filter((b) => b.itemType === "Jackets")
+      .reduce((s, b) => s + Number(b.quantity || 0), 0);
+    const collectionPoints = bundles.map((b, idx) => ({
+      id: `CP-${idx + 1}`,
+      name: b.collectionPoint,
+      area: b.shelterLocation || b.collectionPoint,
+      lat: b.lat,
+      lng: b.lng,
+      totalItems: b.status === "AVAILABLE" ? b.quantity : 0,
+      availableBundles: b.status === "AVAILABLE" ? 1 : 0,
+      updatedAt: b.updatedAt
+    }));
+    return {
+      blanketsDonated,
+      jacketsDonated,
+      totalDonated: blanketsDonated + jacketsDonated,
+      deliveriesDone: bundles.filter((b) => b.status === "DELIVERED").length,
+      claimedPickups: bundles.filter((b) => b.status === "CLAIMED" || b.status === "PICKED_UP").length,
+      openRequests: requests.filter((r) => r.status !== "FULFILLED").length,
+      pendingApprovals: 0,
+      activeVolunteers: 5,
+      collectionPoints,
+      volunteers: []
+    };
+  }
+  return requestJson(`/stats${buildGeoQuery()}`);
 }
 
 export async function getAuditLog() {
   if (USE_MOCK) return mockBackend.getAuditLog();
+  if (API_MODE === "java-aws") return [];
   return requestJson("/audit");
 }
 
@@ -272,23 +463,27 @@ export async function pingBackend() {
   return Math.round(performance.now() - started);
 }
 
-// Mock-mode demo helpers
+// Demo helpers (mock mode or local dry-run backend)
 export async function resetDemoData() {
-  if (!USE_MOCK) throw new Error("Demo reset is only available in mock mode.");
-  return mockBackend.resetDemoData();
+  if (USE_MOCK) return mockBackend.resetDemoData();
+  if (API_MODE === "java-aws") throw new Error("Reset is only available in mock or local dry-run mode.");
+  return requestJson("/demo/reset", { method: "POST", body: {} });
 }
 
 export async function simulateNewDonation() {
-  if (!USE_MOCK) throw new Error("Simulation is only available in mock mode.");
-  return mockBackend.simulateNewDonation();
+  if (USE_MOCK) return mockBackend.simulateNewDonation();
+  if (API_MODE === "java-aws") throw new Error("Simulation is only available in mock or local dry-run mode.");
+  return requestJson("/demo/simulate-donation", { method: "POST", body: {} });
 }
 
 export async function simulateShelterEdit() {
-  if (!USE_MOCK) throw new Error("Simulation is only available in mock mode.");
-  return mockBackend.simulateShelterEdit();
+  if (USE_MOCK) return mockBackend.simulateShelterEdit();
+  if (API_MODE === "java-aws") throw new Error("Simulation is only available in mock or local dry-run mode.");
+  return requestJson("/demo/simulate-edit", { method: "POST", body: {} });
 }
 
 export async function simulateExpiredHold() {
-  if (!USE_MOCK) throw new Error("Simulation is only available in mock mode.");
-  return mockBackend.simulateExpiredHold();
+  if (USE_MOCK) return mockBackend.simulateExpiredHold();
+  if (API_MODE === "java-aws") throw new Error("Simulation is only available in mock or local dry-run mode.");
+  return requestJson("/demo/simulate-expiry", { method: "POST", body: {} });
 }

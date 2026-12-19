@@ -94,7 +94,17 @@ const state = {
   online: isOnlineNow(),
   loading: true,
   syncError: null,
-  lastSyncedAt: null
+  lastSyncedAt: null,
+
+  userLocation: {
+    status: "idle", // idle | requesting | granted | denied | error
+    lat: null,
+    lng: null,
+    accuracy: null,
+    label: "",
+    error: null,
+    updatedAt: null
+  }
 };
 
 const warnedExpiringHolds = new Set();
@@ -393,6 +403,10 @@ export async function syncAll({ silent = false } = {}) {
 }
 
 export function startRealtimeSync() {
+  api.registerContextProviders({
+    getGeo: () => state.userLocation,
+    getVolunteerName: () => state.volunteerProfile?.volunteerName || "Ravi"
+  });
   applyTheme();
 
   if (window.matchMedia) {
@@ -427,5 +441,117 @@ export function startRealtimeSync() {
     }, 3000);
   }
 
+  // If the user already granted location permission earlier, load their live coordinates right away
+  if (typeof navigator !== "undefined" && navigator.permissions && navigator.permissions.query) {
+    navigator.permissions
+      .query({ name: "geolocation" })
+      .then((perm) => {
+        if (perm.state === "granted") {
+          requestUserLocation();
+        }
+      })
+      .catch(() => {});
+  }
+
   return syncAll();
+}
+
+async function reverseGeocodeArea(lat, lng) {
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}`,
+      { headers: { Accept: "application/json" } }
+    );
+    if (!res.ok) return "";
+    const data = await res.json();
+    const addr = data?.address || {};
+    const area =
+      addr.suburb ||
+      addr.neighbourhood ||
+      addr.city_district ||
+      addr.town ||
+      addr.village ||
+      "";
+    const city = addr.city || addr.state_district || addr.state || "";
+    if (area && city && area !== city) return `${area}, ${city}`;
+    return area || city || "";
+  } catch (_err) {
+    return "";
+  }
+}
+
+export function requestUserLocation() {
+  if (typeof navigator === "undefined" || !navigator.geolocation) {
+    state.userLocation = {
+      ...state.userLocation,
+      status: "error",
+      error: "Geolocation is not supported by your browser."
+    };
+    notify();
+    return Promise.resolve(state.userLocation);
+  }
+
+  state.userLocation = {
+    ...state.userLocation,
+    status: "requesting",
+    error: null
+  };
+  notify();
+
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const accuracy = Math.round(pos.coords.accuracy || 50);
+
+        state.userLocation = {
+          status: "granted",
+          lat,
+          lng,
+          accuracy,
+          label: "Your current area",
+          error: null,
+          updatedAt: Date.now()
+        };
+        notify();
+        syncAll({ silent: true });
+
+        if (state.volunteerProfile?.volunteerName) {
+          api.updateVolunteerLocation({
+            volunteerName: state.volunteerProfile.volunteerName,
+            lat,
+            lng
+          }).catch(() => {});
+        }
+
+        const areaName = await reverseGeocodeArea(lat, lng);
+        if (areaName && state.userLocation.status === "granted") {
+          state.userLocation = {
+            ...state.userLocation,
+            label: areaName
+          };
+          notify();
+        }
+        resolve(state.userLocation);
+      },
+      (err) => {
+        const denied = err && err.code === 1;
+        state.userLocation = {
+          ...state.userLocation,
+          status: denied ? "denied" : "error",
+          error: denied
+            ? "Location access was blocked. Allow location permission in your browser to see the map near you."
+            : "Could not read your GPS location right now. Please try again."
+        };
+        notify();
+        resolve(state.userLocation);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 60000
+      }
+    );
+  });
 }

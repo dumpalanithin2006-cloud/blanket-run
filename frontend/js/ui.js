@@ -77,16 +77,16 @@ function getFocusableElements(container) {
   ).filter((el) => el.offsetParent !== null);
 }
 
-function openDialogInternal({ title, content, footer = "", sheet = false, wide = false, onClose = null }) {
+function openDialogInternal({ title, content, footer = "", sheet = false, wide = false, centered = false, onClose = null }) {
   ensureRoots();
   if (!overlayRoot) return { close: () => {}, element: null };
 
   const previousFocus = document.activeElement;
   const isMobile = window.innerWidth < 900;
-  const useSheet = sheet || isMobile;
+  const useSheet = centered ? false : (sheet || isMobile);
 
   const backdrop = document.createElement("div");
-  backdrop.className = `overlay-backdrop${useSheet ? " is-sheet" : ""}`;
+  backdrop.className = `overlay-backdrop${useSheet ? " is-sheet" : ""}${centered ? " is-centered" : ""}`;
   backdrop.innerHTML = `
     <div class="${useSheet ? "sheet-panel" : `modal-panel${wide ? " is-wide" : ""}`}" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
       ${useSheet ? '<div class="sheet-handle" aria-hidden="true"></div>' : ""}

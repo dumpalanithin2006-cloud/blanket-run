@@ -34,10 +34,14 @@ function approvalBadge(approvalStatus) {
 
 export function mount(container) {
   let destroyed = false;
+  const initLoc = store.getState().userLocation;
 
   const formState = {
     shelterName: "",
-    location: "Ukkadam, Coimbatore",
+    location:
+      initLoc?.status === "granted" && initLoc.label
+        ? initLoc.label
+        : "Ukkadam, Coimbatore",
     itemType: "Blankets",
     quantity: 25,
     urgency: "URGENT",
@@ -267,9 +271,12 @@ export function mount(container) {
             <div class="field">
               <div class="float-field">
                 <input id="sh-loc" type="text" class="float-input ${formState.errors.location ? "is-invalid" : ""}" placeholder=" " value="${escapeHtml(formState.location)}">
-                <label for="sh-loc" class="float-label">Location (Coimbatore)</label>
+                <label for="sh-loc" class="float-label">Shelter Location</label>
               </div>
-              <div class="field-error" role="alert">${escapeHtml(formState.errors.location || "")}</div>
+              <div class="flex items-center justify-between flex-wrap gap-2 mt-1">
+                <div class="field-error" role="alert">${escapeHtml(formState.errors.location || "")}</div>
+                <button type="button" class="chip" data-sh-use-loc>${icons.navigation(14)}<span>Use my current location</span></button>
+              </div>
             </div>
 
             <div class="field">
@@ -385,12 +392,14 @@ export function mount(container) {
     render();
 
     try {
+      const uLoc = store.getState().userLocation;
       const created = await api.createRequest({
         shelterName: formState.shelterName.trim(),
         location: formState.location.trim(),
         itemType: formState.itemType,
         quantity: Number(formState.quantity),
-        urgency: formState.urgency
+        urgency: formState.urgency,
+        ...(uLoc?.status === "granted" && uLoc.lat != null ? { lat: uLoc.lat, lng: uLoc.lng } : {})
       });
       if (destroyed) return;
       formState.submitting = false;
@@ -412,6 +421,16 @@ export function mount(container) {
   }
 
   function onClick(e) {
+    if (e.target.closest("[data-sh-use-loc]")) {
+      store.requestUserLocation().then((loc) => {
+        if (!destroyed && loc?.status === "granted" && loc.label) {
+          formState.location = loc.label;
+          formState.errors.location = "";
+          render();
+        }
+      });
+      return;
+    }
     const itemBtn = e.target.closest("[data-sh-item]");
     if (itemBtn) {
       formState.itemType = itemBtn.dataset.shItem;

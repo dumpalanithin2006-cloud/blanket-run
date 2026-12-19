@@ -560,16 +560,29 @@
 }
 
 @media (max-width: 899px) {
-  .overlay-backdrop {
+  .overlay-backdrop:not(.is-centered) {
     align-items: flex-end;
     padding: 0;
   }
-  .modal-panel {
+  .overlay-backdrop:not(.is-centered) .modal-panel {
     max-width: 100%;
     border-radius: 24px 24px 0 0;
     padding: var(--space-5) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
     animation: slideUp var(--duration-base) var(--ease-spring);
   }
+}
+
+.overlay-backdrop.is-centered {
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+}
+
+.overlay-backdrop.is-centered .modal-panel {
+  max-width: 520px;
+  border-radius: var(--radius-xl);
+  padding: var(--space-6);
+  animation: scaleIn var(--duration-base) var(--ease-spring);
 }
 
 /* Command Palette */
