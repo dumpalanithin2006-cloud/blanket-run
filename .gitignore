@@ -23,6 +23,7 @@
 hs_err_pid*
 replay_pid*
 # AWS SAM build files
+.aws-sam/
 blanket-run-backend/.aws-sam/
 
 # Maven build output

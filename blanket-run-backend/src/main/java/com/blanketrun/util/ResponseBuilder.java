@@ -3,6 +3,7 @@ package com.blanketrun.util;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.blanketrun.dto.ApiErrorResponse;
 import com.blanketrun.dto.ApiResponse;
+import com.blanketrun.dto.FrontendErrorResponse;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -25,6 +26,20 @@ public class ResponseBuilder {
                 .withStatusCode(statusCode)
                 .withHeaders(corsHeaders())
                 .withBody(JsonUtil.toJson(new ApiResponse<>(data)));
+    }
+
+    public APIGatewayProxyResponseEvent raw(int statusCode, Object body) {
+        return new APIGatewayProxyResponseEvent()
+                .withStatusCode(statusCode)
+                .withHeaders(corsHeaders())
+                .withBody(JsonUtil.toJson(body));
+    }
+
+    public APIGatewayProxyResponseEvent rawError(int statusCode, FrontendErrorResponse error) {
+        return new APIGatewayProxyResponseEvent()
+                .withStatusCode(statusCode)
+                .withHeaders(corsHeaders())
+                .withBody(JsonUtil.toJson(error));
     }
 
     public APIGatewayProxyResponseEvent error(int statusCode, String code, String message, String requestId) {

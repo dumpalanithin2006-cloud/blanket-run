@@ -266,7 +266,7 @@ class BlanketRunDynamoDbIT {
                 .key(Map.of("donationId", AttributeValue.fromS(response.getDonationId())))
                 .build()).item();
         assertThat(item).isNotEmpty();
-        assertThat(item.get("amount").n()).isEqualTo("75.50");
+        assertThat(new BigDecimal(item.get("amount").n())).isEqualByComparingTo("75.50");
 
         DonateRequest invalid = new DonateRequest();
         invalid.setAmount(new BigDecimal("10.123"));

@@ -41,6 +41,9 @@ Globals:
         PICKUPS_TABLE: !Ref PickupsTable
         SHELTER_REQUESTS_TABLE: !Ref ShelterRequestsTable
         DONATIONS_TABLE: !Ref DonationsTable
+        BUNDLES_TABLE: !Ref BundlesTable
+        AUDIT_TABLE: !Ref AuditTable
+        IDEMPOTENCY_TABLE: !Ref IdempotencyTable
         CLAIM_TTL_SECONDS: !Ref ClaimTtlSeconds
         ALLOWED_ORIGIN: !Ref AllowedOrigin
         LOG_LEVEL: !Ref LogLevel
@@ -94,6 +97,42 @@ Resources:
           AttributeType: S
       KeySchema:
         - AttributeName: donationId
+          KeyType: HASH
+
+  BundlesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-bundles'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: bundleId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: bundleId
+          KeyType: HASH
+
+  AuditTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-audit'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  IdempotencyTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-idempotency'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: token
+          AttributeType: S
+      KeySchema:
+        - AttributeName: token
           KeyType: HASH
 
   # =====================================================
@@ -303,6 +342,222 @@ Resources:
       LogGroupName: !Sub '/aws/lambda/${DonateFunction}'
       RetentionInDays: 14
 
+  # =====================================================
+  # Frontend Integration API Functions
+  # =====================================================
+  DonationsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.DonationsHandler::handleRequest
+      Description: List and create item donations (automatically creates available bundles)
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource:
+                - !GetAtt DonationsTable.Arn
+                - !GetAtt BundlesTable.Arn
+                - !GetAtt ShelterRequestsTable.Arn
+                - !GetAtt AuditTable.Arn
+      Events:
+        GetDonations:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /donations
+            Method: GET
+        CreateDonation:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /donations
+            Method: POST
+
+  DonationsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${DonationsFunction}'
+      RetentionInDays: 14
+
+  RequestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.RequestsHandler::handleRequest
+      Description: List, create, update, and approve/reject shelter requests
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !GetAtt ShelterRequestsTable.Arn
+                - !GetAtt BundlesTable.Arn
+                - !GetAtt AuditTable.Arn
+      Events:
+        GetRequests:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /requests
+            Method: GET
+        CreateRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /requests
+            Method: POST
+        UpdateRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /requests/{id}
+            Method: PUT
+        ApproveRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /requests/{id}/approval
+            Method: POST
+
+  RequestsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${RequestsFunction}'
+      RetentionInDays: 14
+
+  BundlesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.BundlesHandler::handleRequest
+      Description: List, claim, pickup, deliver, and acknowledge bundles
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !GetAtt BundlesTable.Arn
+                - !GetAtt ShelterRequestsTable.Arn
+                - !GetAtt IdempotencyTable.Arn
+                - !GetAtt AuditTable.Arn
+      Events:
+        GetBundles:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /bundles
+            Method: GET
+        ClaimBundle:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /bundles/{id}/claim
+            Method: POST
+        PickupBundle:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /bundles/{id}/pickup
+            Method: POST
+        ReleaseBundle:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /bundles/{id}/release
+            Method: POST
+        DeliverBundle:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /bundles/{id}/deliver
+            Method: POST
+        ProofBundle:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /bundles/{id}/proof
+            Method: POST
+        AcknowledgeBundle:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /bundles/{id}/acknowledge
+            Method: POST
+
+  BundlesLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${BundlesFunction}'
+      RetentionInDays: 14
+
+  StatsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.StatsHandler::handleRequest
+      Description: Compute dashboard statistics, collection points stock, and volunteer stats
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !GetAtt DonationsTable.Arn
+                - !GetAtt ShelterRequestsTable.Arn
+                - !GetAtt BundlesTable.Arn
+                - !GetAtt IdempotencyTable.Arn
+                - !GetAtt AuditTable.Arn
+      Events:
+        GetStats:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /stats
+            Method: GET
+
+  StatsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${StatsFunction}'
+      RetentionInDays: 14
+
+  AuditFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.AuditHandler::handleRequest
+      Description: Retrieve recent audit history entries
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AuditTable
+      Events:
+        GetAudit:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /audit
+            Method: GET
+
+  AuditLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AuditFunction}'
+      RetentionInDays: 14
+
 Outputs:
   ApiUrl:
     Description: Base URL of the Blanket Run REST API
@@ -316,3 +571,12 @@ Outputs:
   DonationsTableName:
     Description: DynamoDB table name for Donations
     Value: !Ref DonationsTable
+  BundlesTableName:
+    Description: DynamoDB table name for Bundles
+    Value: !Ref BundlesTable
+  AuditTableName:
+    Description: DynamoDB table name for Audit Log
+    Value: !Ref AuditTable
+  IdempotencyTableName:
+    Description: DynamoDB table name for Claim Idempotency Tokens
+    Value: !Ref IdempotencyTable

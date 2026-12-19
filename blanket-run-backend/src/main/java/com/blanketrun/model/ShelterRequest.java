@@ -4,6 +4,8 @@ public class ShelterRequest {
     private String id;
     private String shelterName;
     private String itemNeeded;
+    private String itemType;
+    private String location;
     private Integer quantity;
     private ShelterUrgency urgency;
     private ShelterRequestStatus status;
@@ -14,75 +16,36 @@ public class ShelterRequest {
     public ShelterRequest() {
     }
 
-    public String getId() {
-        return id;
-    }
+    public String getId() { return id; }
+    public void setId(String id) { this.id = id; }
 
-    public void setId(String id) {
-        this.id = id;
-    }
+    public String getShelterName() { return shelterName; }
+    public void setShelterName(String shelterName) { this.shelterName = shelterName; }
 
-    public String getShelterName() {
-        return shelterName;
-    }
+    public String getItemNeeded() { return itemNeeded; }
+    public void setItemNeeded(String itemNeeded) { this.itemNeeded = itemNeeded; }
 
-    public void setShelterName(String shelterName) {
-        this.shelterName = shelterName;
-    }
+    public String getItemType() { return itemType; }
+    public void setItemType(String itemType) { this.itemType = itemType; }
 
-    public String getItemNeeded() {
-        return itemNeeded;
-    }
+    public String getLocation() { return location; }
+    public void setLocation(String location) { this.location = location; }
 
-    public void setItemNeeded(String itemNeeded) {
-        this.itemNeeded = itemNeeded;
-    }
+    public Integer getQuantity() { return quantity; }
+    public void setQuantity(Integer quantity) { this.quantity = quantity; }
 
-    public Integer getQuantity() {
-        return quantity;
-    }
+    public ShelterUrgency getUrgency() { return urgency; }
+    public void setUrgency(ShelterUrgency urgency) { this.urgency = urgency; }
 
-    public void setQuantity(Integer quantity) {
-        this.quantity = quantity;
-    }
+    public ShelterRequestStatus getStatus() { return status; }
+    public void setStatus(ShelterRequestStatus status) { this.status = status; }
 
-    public ShelterUrgency getUrgency() {
-        return urgency;
-    }
+    public String getNotes() { return notes; }
+    public void setNotes(String notes) { this.notes = notes; }
 
-    public void setUrgency(ShelterUrgency urgency) {
-        this.urgency = urgency;
-    }
+    public String getCreatedAt() { return createdAt; }
+    public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }
 
-    public ShelterRequestStatus getStatus() {
-        return status;
-    }
-
-    public void setStatus(ShelterRequestStatus status) {
-        this.status = status;
-    }
-
-    public String getNotes() {
-        return notes;
-    }
-
-    public void setNotes(String notes) {
-        this.notes = notes;
-    }
-
-    public String getCreatedAt() {
-        return createdAt;
-    }
-
-    public void setCreatedAt(String createdAt) {
-        this.createdAt = createdAt;
-    }
-
-    public String getUpdatedAt() {
-        return updatedAt;
-    }
-
-    public void setUpdatedAt(String updatedAt) {
-        this.updatedAt = updatedAt;
-    }
+    public String getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(String updatedAt) { this.updatedAt = updatedAt; }
 }
