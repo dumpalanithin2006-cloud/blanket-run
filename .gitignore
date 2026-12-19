@@ -45,6 +45,9 @@ aws-credentials*
 # Local environment configuration
 blanket-run-backend/env.json
 
+# Amplify manual upload archive
+frontend.zip
+
 # Debug logs
 blanket-run-backend/sam-build-log.txt
 

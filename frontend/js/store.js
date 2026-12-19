@@ -152,6 +152,7 @@ const warnedExpiringHolds = new Set();
 const listeners = new Set();
 let hasLoadedOnce = false;
 let syncInFlight = null;
+let resyncQueued = false;
 let pollTimer = null;
 let consecutiveSyncFailures = 0;
 let lastSyncedSnapshotSig = "";
@@ -511,7 +512,10 @@ export function checkTwoMinuteHoldWarnings() {
 }
 
 export async function syncAll({ silent = false } = {}) {
-  if (syncInFlight) return syncInFlight;
+  if (syncInFlight) {
+    resyncQueued = true;
+    return syncInFlight;
+  }
 
   const browserOnline = isOnlineNow();
   if (!browserOnline) {
@@ -574,6 +578,10 @@ export async function syncAll({ silent = false } = {}) {
       }
     } finally {
       syncInFlight = null;
+      if (resyncQueued) {
+        resyncQueued = false;
+        setTimeout(() => syncAll({ silent: true }), 0);
+      }
     }
   })();
 

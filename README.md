@@ -1,103 +1,122 @@
 # Blanket Run
 
-**Blanket Run** is a winter donation and volunteer pickup coordination platform built on **AWS** for **WeMakeDevs Winter Hacks**. Donors contribute blankets and jackets, collection hubs track stock, shelters submit urgent supply requests, and volunteers claim pickups with atomic 15-minute holds and real-time mid-route updates.
+**Blanket Run** coordinates winter relief donations—connecting local donors, collection hubs, shelters, and volunteer drivers so warm blankets and jackets reach vulnerable communities across Coimbatore before cold nights hit. Built for **WeMakeDevs Winter Hacks (AWS)**.
 
 ---
 
-## Architecture
-
-- **Frontend Hosting:** AWS Amplify Hosting serving the vanilla HTML/CSS/ES-Module SPA (`frontend/`).
-- **API Layer:** Amazon API Gateway (REST, CORS enabled for `GET,POST,PUT,OPTIONS` and `Content-Type,Authorization`) routing to AWS Lambda (Java 17).
-- **Core Concurrency & State:** Amazon DynamoDB (8 tables, `PAY_PER_REQUEST`):
-  - **Atomic Claims:** `BundlesTable` conditional `UpdateItem` (`attribute_exists(bundleId) AND (#status = :available OR (#status = :claimed AND holdExpiresAt <= :now))`) + `IdempotencyTable` (`requestToken` deduplication).
-  - **2-Step OTP Auth:** `AuthChallengesTable` (SHA-256 OTP hash compared via `MessageDigest.isEqual`, 300s expiry checked in code, 5-attempt limit, 3-per-10-min rate limit) + `AuthSessionsTable` (SHA-256 hash of 32-byte `SecureRandom` Bearer tokens with 24h expiry).
-- **Event-Driven Mid-Route Sync:** DynamoDB Streams (`NEW_AND_OLD_IMAGES`) on `ShelterRequestsTable` triggers `ShelterRequestStreamHandler` to flag affected `CLAIMED` / `PICKED_UP` bundles with `needsReview = true` and `previousQuantity` when shelter quantities change mid-route.
-- **OTP Delivery:** `demo` mode (hackathon default) or `sns_ses` mode (Amazon SES for email, Amazon SNS for SMS).
-
-> **Security Notice (`OtpDeliveryMode=demo`):** Demo mode returns `demoOtp` in the `/auth/request-otp` JSON response so the UI can show an Auto-Fill pill during the hackathon demo. **Demo mode is for hackathon demonstration only and is NOT secure for production.** Switch `OtpDeliveryMode=sns_ses` and `RequireAuth=true` for production deployments.
+## Why This Matters This Winter
+During winter cold snaps, relief drives fail not from lack of generosity, but from coordination breakdowns:
+- **Double-claims:** Two volunteer drivers arrive at the same hub for the same bundle.
+- **Stale mid-route quantities:** A shelter's headcount jumps or drops after a volunteer is already driving, leaving drivers with outdated counts.
+- **Unverified shelter requests:** Coordinators need quick vetting (including Indian NGO compliance checks) before dispatching volunteers.
 
 ---
 
-## API Endpoints
+## Features
+- **2-Step OTP Sign-In (`#/login`):** Role-aware onboarding (`Volunteer`, `Donor`, `Shelter`, `Admin`) with `SecureRandom` 6-digit OTPs, rate limiting (`429`), 5-attempt lockout, 300s expiry, and opaque 32-byte `SecureRandom` Bearer tokens.
+- **Donor 3-Step Flow (`#/donor`):** Item picker (`Blankets` / `Jackets`), quantity stepper, Coimbatore hub assignment, confetti confirmation, and personal impact footprint.
+- **Shelter Portal (`#/shelter`):** Request submission with urgency segmented control (`LOW`, `MEDIUM`, `URGENT`), Indian NGO compliance assistant, 5-stage progress stepper, partial fulfilment tracking, and mid-route edit modal.
+- **Volunteer Hero Workspace (`#/volunteer`):** Phone-first `>= 48px` touch targets, Smart Match score ring (vehicle capacity fit: Bike `<=10`, Car `<=30`, Van unlimited), atomic claim race lock, live 15-minute countdown ring, 2-minute expiry warning, orange **`Needs review`** diff alerts (`was X, now Y`), Google Maps turn-by-turn navigation, and drop-off photo proof.
+- **Interactive Relief Map (`#/map`):** Hand-drawn SVG/Leaflet-ready Coimbatore city map, stock-colored hub markers, urgent shelter pulses, animated route lines, Stock Heat View, and stale-data (`>60m`) badges.
+- **Admin Operations Console (`#/admin`):** KPI sparklines, animated SVG Line/Donut/Bar charts, Shelter Approvals queue with Undo toast, searchable/sortable/paginated tables with CSV export, audit log, and **20 parallel claims** live proof panel.
+
+---
+
+## Architecture & Current Deployment Status
+
+| Layer | Technology | Status on This Machine |
+| :--- | :--- | :--- |
+| **Frontend Hosting** | Vanilla HTML/CSS/ES-Modules PWA (`frontend/`), packaged in `frontend.zip` | **Runs locally in Mock Mode (`http://127.0.0.1:8080`)**; Amplify hosting deploy ready (`frontend.zip` built; awaits AWS CLI/login) |
+| **API Layer** | Amazon API Gateway (REST + CORS) -> AWS Lambda (Java 17) | **Compiled & unit-tested locally** (`50/50` JUnit tests pass); SAM deploy awaits AWS CLI/SAM CLI + credentials |
+| **Database & Concurrency** | Amazon DynamoDB (8 `PAY_PER_REQUEST` tables) | Defined in `blanket-run-backend/template.yaml` + `scripts/create-local-tables.*`; awaits Docker/AWS |
+| **Mid-Route Change Sync** | DynamoDB Streams (`NEW_AND_OLD_IMAGES`) -> `ShelterRequestStreamHandler` | **Implemented & unit-tested** (`ShelterRequestStreamHandlerTest`); wired in `template.yaml` |
+| **OTP Delivery** | `demo` (default) or `sns_ses` (`AwsOtpDeliveryService`) | **Implemented & unit-tested** (`AuthServiceTest`) |
+
+---
+
+## The Hard Problem & How It Is Solved
+1. **Atomic Conditional Claim (Zero Double-Claims):** `BundleRepository.claimBundleAtomic` executes a single DynamoDB `UpdateItem` with `ConditionExpression`:
+   `attribute_exists(bundleId) AND (#status = :available OR (#status = :claimed AND holdExpiresAt <= :now))`
+   — never a read-then-write. Losing concurrent requests receive HTTP `409` (`ALREADY_CLAIMED`, `claimedBy`).
+2. **Idempotent Retries (`requestToken`):** Every claim carries a UUID `requestToken` stored in `IdempotencyTable`. Replaying the same token (e.g., on flaky mobile networks) returns the exact original success payload without claiming twice.
+3. **Accurate Hold Expiry (`holdExpiresAt`):** DynamoDB TTL deletion can lag by hours, so `holdExpiresAt` is explicitly enforced in application code at both claim time (`UpdateItem` condition) and read time (`BundleService.listBundles` releases expired holds immediately).
+4. **Mid-Route Quantity Change Detection (DynamoDB Streams):** Updating a shelter's quantity writes `previousQuantity` and emits a `MODIFY` stream event; `ShelterRequestStreamHandler` flags all linked `CLAIMED` / `PICKED_UP` bundles with `needsReview = true` so the driver sees `"Needs review: was X, now Y"`.
+
+---
+
+## Concurrency / Race-Test Results
+- **Unit Concurrency Proof (`BundleConcurrencyTest` — Verified Locally):**
+  20 simultaneous threads raced on the same bundle with a `CountDownLatch`: **1 winner (`WON`), 19 `ALREADY_CLAIMED` conflicts**, plus verified idempotent replay with duplicate `requestToken`.
+- **Live HTTP / DynamoDB Race Script (`scripts/RaceTest.mjs` & `scripts/race-test.sh`):**
+  Ready to run 20 concurrent `POST /bundles/{id}/claim` calls against local SAM or deployed API Gateway once Docker / AWS CLI & SAM CLI are configured (see [docs/known-issues.md](docs/known-issues.md)).
+
+---
+
+## API Endpoint Contract
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/auth/request-otp` | Public | Issues 6-digit OTP (`SecureRandom`), 300s expiry, 3 req / 10 min rate limit (`429`). |
-| `POST` | `/auth/verify-otp` | Public | Verifies OTP (`MessageDigest.isEqual`), deletes single-use challenge, issues 32-byte Bearer token. |
-| `POST` | `/donations` | Bearer* | Logs a winter gear donation and creates an `AVAILABLE` bundle. |
+| `POST` | `/auth/request-otp` | Public | Issues 6-digit `SecureRandom` OTP, 300s expiry, 3 req / 10 min rate limit (`429`). |
+| `POST` | `/auth/verify-otp` | Public | Verifies SHA-256 OTP (`MessageDigest.isEqual`), deletes single-use challenge, issues 32-byte Bearer token. |
+| `POST` | `/donations` | Bearer* | Logs winter gear donation and creates an `AVAILABLE` bundle. |
 | `GET` | `/donations` | Public | Lists recorded donations. |
-| `POST` | `/requests` | Bearer* | Submits a shelter supply request (`approvalStatus: PENDING`). |
+| `POST` | `/requests` | Bearer* | Submits shelter request (`approvalStatus: PENDING`). |
 | `GET` | `/requests` | Public | Lists shelter requests. |
 | `PUT` | `/requests/{id}` | Bearer* | Updates request quantity/urgency and flags active bundles `needsReview`. |
 | `POST` | `/requests/{id}/approval` | Bearer* | Admin approves or rejects a pending shelter request. |
-| `GET` | `/bundles` | Public | Lists bundles (automatically releases expired holds using `holdExpiresAt`). |
+| `GET` | `/bundles` | Public | Lists bundles (releases expired holds via `holdExpiresAt`). |
 | `POST` | `/bundles/{id}/claim` | Bearer* | Atomically claims a bundle (`409 ALREADY_CLAIMED` on conflict, `requestToken` idempotent). |
-| `POST` | `/bundles/{id}/pickup` | Bearer* | Marks a claimed bundle `PICKED_UP` and clears hold timer. |
-| `POST` | `/bundles/{id}/deliver` | Bearer* | Marks bundle `DELIVERED` (optional photo proof) and updates shelter fulfilment. |
-| `GET` | `/stats` | Public | Dashboard KPIs, collection hub stock heat status, and volunteer leaderboard. |
+| `POST` | `/bundles/{id}/pickup` | Bearer* | Marks bundle `PICKED_UP` and clears hold timer. |
+| `POST` | `/bundles/{id}/deliver` | Bearer* | Marks bundle `DELIVERED` (with optional photo proof) and updates shelter fulfilment. |
+| `GET` | `/stats` | Public | Dashboard KPIs, hub stock heat metrics, and volunteer leaderboard. |
 | `GET` | `/audit` | Public | Chronological operational audit log. |
 
-*\*Protected write endpoints validate `Authorization: Bearer <token>` whenever supplied, and strictly require it when `REQUIRE_AUTH=true`.*
+*\*Mutation endpoints validate `Authorization: Bearer <token>` whenever provided and strictly require it when `REQUIRE_AUTH=true`.*
+
+> **Demo OTP Security Note:** Demo mode returns `demoOtp` in the `/auth/request-otp` API response so the UI can show an Auto-Fill pill. **This is for hackathon demonstration only and is NOT secure for production.** Production deployments would use `OtpDeliveryMode=sns_ses` (Amazon SES for email or Amazon SNS for SMS—noting that SES starts in sandbox mode for verified emails, and SMS in India requires TRAI DLT registration).
 
 ---
 
-## Run Locally
+## How to Run Locally
 
-### 1. Backend Unit Tests & Build (Java 17+ & Maven)
+### Mock Mode (Zero Backend Required — Active Default)
+Ensure `frontend/js/config.js` has `export const API_MODE = "mock";`, then start a static server:
 ```bash
-cd blanket-run-backend
-mvn -q clean test
-mvn -q clean package
-```
-
-### 2. Local DynamoDB + SAM Local API (requires Docker Desktop, AWS CLI, SAM CLI)
-```bash
-cd blanket-run-backend
-docker compose up -d
-./scripts/create-local-tables.sh        # Windows PowerShell: .\scripts\create-local-tables.ps1
-sam build
-sam local start-api --docker-network blanket-run-net --port 3000
-```
-
-### 3. Run Frontend
-```bash
-# Python static server (Windows/Mac)
 python -m http.server 8080 --directory frontend
 ```
 Open `http://localhost:8080/#/login`.
-- To run standalone without Docker/SAM Local, set `export const API_MODE = "mock";` in `frontend/js/config.js`.
-- To connect to local SAM API, keep `API_MODE = "live"` and `API_BASE_URL = "http://127.0.0.1:3000"`.
 
-### 4. Run 20-Claim Atomic Race Test
+### Live Mode (Local DynamoDB + SAM Local)
+Requires Docker Desktop, AWS CLI v2, SAM CLI, Java 17+, and Maven:
 ```bash
-./blanket-run-backend/scripts/race-test.sh http://127.0.0.1:3000
+cd blanket-run-backend
+mvn -q clean package
+docker compose up -d
+./scripts/create-local-tables.sh          # Windows: .\scripts\create-local-tables.ps1
+sam build
+sam local start-api --docker-network blanket-run-net --port 3000
 ```
+Set `API_MODE = "live"` and `API_BASE_URL = "http://127.0.0.1:3000"` in `frontend/js/config.js`.
 
 ---
 
-## Deploy to AWS (SAM + Amplify)
-
-1. Configure AWS credentials (`aws configure sso` or IAM user credentials; never commit keys) and verify with `aws sts get-caller-identity`.
-2. Validate, build, and deploy:
+## How to Deploy to AWS
+1. Configure credentials (`aws configure` or `aws configure sso` in `ap-south-1`), verify with `aws sts get-caller-identity`.
+2. Deploy backend:
    ```bash
    cd blanket-run-backend
    sam validate --lint
    sam build
-   sam deploy --guided   # stack name: blanket-run, region: ap-south-1, CAPABILITY_IAM, OtpDeliveryMode=demo
+   sam deploy --guided   # stack: blanket-run-backend, region: ap-south-1, CAPABILITY_IAM, OtpDeliveryMode=demo
    ```
-3. Copy the `ApiUrl` CloudFormation output into `API_BASE_URL` in `frontend/js/config.js` (`API_MODE = "live"`).
-4. Deploy `frontend/` via **AWS Amplify Hosting** (connect the repo or drag-and-drop zip upload of `frontend/`).
-
-### Real OTP Delivery Limits (`OtpDeliveryMode=sns_ses`)
-- **Email via SES (Recommended for hackathon live delivery):** New AWS SES accounts start in **sandbox mode**, meaning only verified email addresses can send and receive OTPs. Verify your sender (`OtpFromEmail`) and 2 test recipient email addresses in **AWS Console -> Amazon SES -> Identities -> Create identity -> Email address** (click the verification link in each inbox).
-- **SMS via SNS (India):** Sending transactional SMS to Indian mobile numbers requires **TRAI DLT registration** (entity ID + sender header + approved templates), which cannot be completed in a hackathon day. Use SES email OTP for real delivery demos.
+3. Set `API_BASE_URL` to the `ApiUrl` output and `API_MODE = "live"` in `frontend/js/config.js`, re-zip `frontend/` into `frontend.zip`, and upload via **AWS Amplify Hosting -> Deploy without Git**.
 
 ---
 
-## 3-Minute Demo Script
+## Known Limitations
+See [docs/known-issues.md](docs/known-issues.md). In summary: Docker Desktop, AWS CLI v2, and AWS SAM CLI are not installed on this local Windows machine, so live AWS deployment and live DynamoDB Local execution are pending manual setup.
 
-1. **Login & Shelter Request (`0:00–0:45`):** Open `http://localhost:8080/#/login`, sign in via 2-step OTP (using the Demo Auto-Fill pill). Switch to **Shelters** (`#/shelter`), submit an `URGENT` request for `30` blankets (`Pending admin approval`).
-2. **Admin Approval (`0:45–1:10`):** Open **Admin** (`#/admin`), approve the pending shelter request in the Approvals Queue (show the Undo toast & audit log).
-3. **Two-Volunteer Claim Race (`1:10–2:00`):** Open two browser tabs (`?holdSeconds=30&volunteer=Ravi#/volunteer` and `?holdSeconds=30&volunteer=Arjun#/volunteer`). Click **Claim Pickup** on the same bundle in both tabs—one wins with a live countdown ring, and the other shakes and shows `"Ravi just claimed this"`.
-4. **Mid-Route Shelter Edit (`2:00–2:35`):** In the Shelter tab, edit the active request's quantity (`50 -> 35`). Switch to the winning volunteer tab to show the orange **Needs review** (`was 50, now 35`) alert triggered via DynamoDB update/stream, click **Got it**, and show **Picked up** -> **Delivered**.
-5. **Map Heat View & Architecture (`2:35–3:00`):** Open **Relief Map** (`#/map`) to show stock heat zones and route lines, then open **Profile** (`#/profile`) to walk through the AWS Amplify -> API Gateway -> Lambda -> DynamoDB + Streams architecture.
+## Team Roles & Tech Stack
+- **Frontend:** Vanilla HTML5, CSS3 (Light/Dark tokens, frosted glass, responsive 320px–1920px), ES Modules, Service Worker PWA.
+- **Backend:** Java 17, AWS Lambda, Amazon API Gateway, Amazon DynamoDB (+ Streams), Maven Shade, JUnit 5, Mockito, AssertJ.
+- **Hackathon Team:** Full-stack / Cloud & Frontend Coordination (`WeMakeDevs Winter Hacks`).
