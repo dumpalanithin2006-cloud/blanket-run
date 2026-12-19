@@ -1,6 +1,6 @@
 /* Blanket Run — Offline App Shell Service Worker */
 
-const CACHE_NAME = "blanket-run-shell-v1";
+const CACHE_NAME = "blanket-run-shell-v13";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

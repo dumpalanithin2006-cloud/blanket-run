@@ -873,7 +873,36 @@ export const mockBackend = {
     return clone(enrichBundle(bundle, db));
   },
 
-  async deliverBundle(bundleId) {
+  async releaseBundle(bundleId, volunteerName) {
+    await simulateLatency();
+    const db = readDbRaw();
+    const bundle = db.bundles.find((b) => b.bundleId === bundleId);
+    if (!bundle) {
+      const err = new Error("Bundle not found");
+      err.status = 404;
+      throw err;
+    }
+    bundle.status = "AVAILABLE";
+    bundle.volunteerName = null;
+    bundle.holdExpiresAt = null;
+    bundle.needsReview = false;
+    bundle.updatedAt = Date.now();
+
+    appendAudit(
+      db,
+      "RELEASE",
+      volunteerName || "Volunteer",
+      `Released hold on ${bundle.bundleId}`,
+      bundle.bundleId
+    );
+
+    writeDbRaw(db);
+    broadcastUpdate("bundle_released");
+    notifyListeners("bundle_released");
+    return clone(enrichBundle(bundle, db));
+  },
+
+  async deliverBundle(bundleId, proof = null) {
     await simulateLatency();
     const db = readDbRaw();
     const bundle = db.bundles.find((b) => b.bundleId === bundleId);
@@ -887,6 +916,14 @@ export const mockBackend = {
     bundle.holdExpiresAt = null;
     bundle.needsReview = false;
     bundle.updatedAt = now;
+    if (proof && proof.dataUrl) {
+      bundle.deliveryPhoto = {
+        dataUrl: proof.dataUrl,
+        fileName: proof.fileName || "dropoff-proof.jpg",
+        note: proof.note || "",
+        uploadedAt: proof.uploadedAt || now
+      };
+    }
 
     // Update linked shelter request partial fulfilment
     const req = db.requests.find((r) => r.requestId === bundle.requestId);
@@ -907,13 +944,45 @@ export const mockBackend = {
       db,
       "DELIVERY",
       bundle.volunteerName || "Volunteer",
-      `Delivered ${bundle.quantity} ${bundle.itemType} (${bundle.bundleId}) to ${req ? req.shelterName : "shelter"}`,
+      `Delivered ${bundle.quantity} ${bundle.itemType} (${bundle.bundleId}) to ${req ? req.shelterName : "shelter"}${bundle.deliveryPhoto ? " with photo proof" : ""}`,
       bundle.bundleId
     );
 
     writeDbRaw(db);
     broadcastUpdate("bundle_delivered");
     notifyListeners("bundle_delivered");
+    return clone(enrichBundle(bundle, db));
+  },
+
+  async uploadDeliveryProof(bundleId, proof) {
+    await simulateLatency();
+    const db = readDbRaw();
+    const bundle = db.bundles.find((b) => b.bundleId === bundleId);
+    if (!bundle) {
+      const err = new Error("Bundle not found");
+      err.status = 404;
+      throw err;
+    }
+    const now = Date.now();
+    bundle.deliveryPhoto = {
+      dataUrl: proof.dataUrl,
+      fileName: proof.fileName || "dropoff-proof.jpg",
+      note: proof.note || "",
+      uploadedAt: proof.uploadedAt || now
+    };
+    bundle.updatedAt = now;
+
+    appendAudit(
+      db,
+      "PHOTO_PROOF",
+      bundle.volunteerName || "Volunteer",
+      `Uploaded drop-off proof photo for ${bundle.bundleId}`,
+      bundle.bundleId
+    );
+
+    writeDbRaw(db);
+    broadcastUpdate("proof_uploaded");
+    notifyListeners("proof_uploaded");
     return clone(enrichBundle(bundle, db));
   },
 

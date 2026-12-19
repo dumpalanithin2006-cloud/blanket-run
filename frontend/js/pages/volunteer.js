@@ -8,7 +8,13 @@
 import * as api from "../api.js";
 import * as store from "../store.js";
 import { icons, illustrations } from "../icons.js";
-import { toast, openSheet, emptyState, skeletonCards, setupPullToRefresh } from "../ui.js";
+import {
+  createInteractiveMap,
+  haversineKm,
+  locatePointsNearUser,
+  renderLocationGate
+} from "../map.js";
+import { toast, openModal, openSheet, emptyState, skeletonCards, setupPullToRefresh } from "../ui.js";
 import {
   escapeHtml,
   formatCountdown,
@@ -30,6 +36,36 @@ function urgencyBadge(urgency) {
   return `<span class="badge badge-neutral">LOW</span>`;
 }
 
+function compressPhotoFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read selected image."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image file."));
+      img.onload = () => {
+        const maxSide = 640;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+        resolve({
+          dataUrl,
+          fileName: file.name || "dropoff-proof.jpg",
+          uploadedAt: Date.now()
+        });
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function mount(container) {
   let destroyed = false;
   let activeTab = "available"; // available | route | history
@@ -37,6 +73,7 @@ export function mount(container) {
   const reconnectingState = new Map(); // bundleId -> { token, attempt, timerId }
   const conflictNotices = new Map(); // bundleId -> claimedByName
   const actionBusyIds = new Set();
+  const pendingPhotos = new Map(); // bundleId -> { dataUrl, fileName, note, uploadedAt }
   let onboardingOpen = false;
   let tickTimer = null;
   let lastHoldTotalMs = 15 * 60 * 1000;
@@ -371,6 +408,79 @@ export function mount(container) {
     `;
   }
 
+  function buildRouteLinks(bundle, state) {
+    const uLoc = state?.userLocation;
+    const allPoints = state?.stats?.collectionPoints || [];
+    const allReqs = state?.requests || [];
+    const matchedHub = allPoints.find(
+      (cp) => cp.id === bundle.collectionPointId || cp.name === bundle.collectionPoint
+    );
+    const matchedReq = allReqs.find((r) => r.requestId === bundle.requestId);
+
+    const located =
+      uLoc?.status === "granted"
+        ? locatePointsNearUser({
+            collectionPoints: matchedHub ? [matchedHub] : [],
+            requests: matchedReq ? [matchedReq] : [],
+            bundles: [bundle],
+            userLocation: uLoc
+          })
+        : {
+            collectionPoints: matchedHub ? [matchedHub] : [],
+            requests: matchedReq ? [matchedReq] : [],
+            bundles: [bundle]
+          };
+
+    const hubPt = located.collectionPoints[0] || null;
+    const reqPt = located.requests[0] || null;
+    const bundlePt = located.bundles[0] || bundle;
+
+    const pickupLat = bundlePt.lat ?? hubPt?.lat;
+    const pickupLng = bundlePt.lng ?? hubPt?.lng;
+    const dropLat = reqPt?.lat ?? null;
+    const dropLng = reqPt?.lng ?? null;
+
+    const pickupTarget =
+      pickupLat != null && pickupLng != null
+        ? `${pickupLat},${pickupLng}`
+        : bundle.collectionPoint || "Collection Hub";
+    const dropTarget =
+      dropLat != null && dropLng != null
+        ? `${dropLat},${dropLng}`
+        : reqPt?.location || bundle.shelterLocation || bundle.shelterName || "Shelter";
+
+    const encPickup = encodeURIComponent(pickupTarget);
+    const encDrop = encodeURIComponent(dropTarget);
+    const hasUserGps = uLoc?.status === "granted" && uLoc.lat != null && uLoc.lng != null;
+    const encUser = hasUserGps ? encodeURIComponent(`${uLoc.lat},${uLoc.lng}`) : "";
+
+    const toPickupUrl = `https://www.google.com/maps/dir/?api=1${
+      encUser ? `&origin=${encUser}` : ""
+    }&destination=${encPickup}&travelmode=driving`;
+
+    const pickupToDropUrl = `https://www.google.com/maps/dir/?api=1&origin=${encPickup}&destination=${encDrop}&travelmode=driving`;
+
+    const fullTripUrl = `https://www.google.com/maps/dir/?api=1${
+      encUser ? `&origin=${encUser}&waypoints=${encPickup}` : `&origin=${encPickup}`
+    }&destination=${encDrop}&travelmode=driving`;
+
+    const pickupToDropKm =
+      pickupLat != null && pickupLng != null && dropLat != null && dropLng != null
+        ? haversineKm(Number(pickupLat), Number(pickupLng), Number(dropLat), Number(dropLng))
+        : Number(bundle.distanceKm || 0);
+
+    return {
+      hub: matchedHub,
+      req: matchedReq,
+      pickupTarget,
+      dropTarget,
+      toPickupUrl,
+      pickupToDropUrl,
+      fullTripUrl,
+      pickupToDropKm
+    };
+  }
+
   function renderMyRouteTab(myActiveBundles) {
     if (!myActiveBundles.length) {
       return emptyState({
@@ -381,13 +491,14 @@ export function mount(container) {
       });
     }
 
+    const appState = store.getState();
     const sorted = [...myActiveBundles].sort((a, b) => Number(a.distanceKm) - Number(b.distanceKm));
     return `
       <div class="timeline">
         ${sorted
           .map((b, idx) => {
-            const dest = encodeURIComponent(b.shelterLocation || `${b.shelterName || "Shelter"}, Coimbatore`);
-            const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
+            const route = buildRouteLinks(b, appState);
+            const isPickedUp = b.status === "PICKED_UP";
             const isBusy = actionBusyIds.has(b.bundleId);
 
             return `
@@ -395,13 +506,48 @@ export function mount(container) {
               <span class="timeline-dot" aria-hidden="true"></span>
               <div class="flex items-start justify-between flex-wrap gap-2">
                 <div>
-                  <span class="badge badge-frost">Stop ${idx + 1} • ${b.status === "PICKED_UP" ? "En Route" : "Pickup Pending"}</span>
+                  <span class="badge badge-frost">Stop ${idx + 1} • ${isPickedUp ? "En Route to Drop-off" : "Pickup Pending"}</span>
                   <h3 class="heading-md mt-2">${escapeHtml(b.collectionPoint)} → ${escapeHtml(b.shelterName || "Shelter")}</h3>
-                  <div class="text-sm text-secondary">${b.quantity} ${escapeHtml(b.itemType)} • ${Number(b.distanceKm).toFixed(1)} km</div>
+                  <div class="text-sm text-secondary">${b.quantity} ${escapeHtml(b.itemType)} • ${route.pickupToDropKm.toFixed(1)} km pickup-to-drop leg</div>
                 </div>
-                <a class="btn btn-secondary" href="${navUrl}" target="_blank" rel="noopener noreferrer">
-                  ${icons.navigation()}
-                  <span>Navigate</span>
+                <button type="button" class="btn btn-secondary btn-sm" data-route-map="${escapeHtml(b.bundleId)}">
+                  ${icons.map(15)}
+                  <span>Live Route Map</span>
+                </button>
+              </div>
+
+              <div class="route-leg-strip" aria-label="Delivery route legs">
+                <div class="route-leg-step ${isPickedUp ? "is-done" : "is-active"}">
+                  <span class="route-leg-kicker">${isPickedUp ? "1. Picked Up ✓" : "1. Pickup Point (Current)"}</span>
+                  <span class="route-leg-title">${escapeHtml(b.collectionPoint)}</span>
+                  <span class="text-xs text-muted">${escapeHtml(route.hub?.area || "Collection Hub")}</span>
+                </div>
+                <span class="route-leg-arrow" aria-hidden="true">→</span>
+                <div class="route-leg-step ${isPickedUp ? "is-active" : ""}">
+                  <span class="route-leg-kicker">${isPickedUp ? "2. Drop-off Point (Active)" : "2. Shelter Drop Point"}</span>
+                  <span class="route-leg-title">${escapeHtml(b.shelterName || "Shelter")}</span>
+                  <span class="text-xs text-muted">${escapeHtml(route.req?.location || b.shelterLocation || "Verified shelter")}</span>
+                </div>
+              </div>
+
+              <div class="route-nav-bar" aria-label="Google Maps navigation options">
+                ${
+                  !isPickedUp
+                    ? `
+                  <a class="btn btn-primary btn-sm" href="${route.toPickupUrl}" target="_blank" rel="noopener noreferrer">
+                    ${icons.navigation(15)}
+                    <span>Google Maps: To Pickup</span>
+                  </a>
+                `
+                    : ""
+                }
+                <a class="btn ${isPickedUp ? "btn-primary" : "btn-secondary"} btn-sm" href="${route.pickupToDropUrl}" target="_blank" rel="noopener noreferrer">
+                  ${icons.navigation(15)}
+                  <span>Pickup → Drop (Google Maps)</span>
+                </a>
+                <a class="btn btn-ghost btn-sm" href="${route.fullTripUrl}" target="_blank" rel="noopener noreferrer">
+                  ${icons.map(15)}
+                  <span>Full 2-Stop Trip</span>
                 </a>
               </div>
 
@@ -419,13 +565,52 @@ export function mount(container) {
                   : ""
               }
 
+              ${
+                b.status === "PICKED_UP"
+                  ? (() => {
+                      const proof = pendingPhotos.get(b.bundleId);
+                      return `
+                    <div class="proof-upload-box">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-sm" style="font-weight:700;">Drop-off Photo Proof</span>
+                        <span class="badge ${proof ? "badge-success" : "badge-warning"}">${proof ? "Photo ready" : "Required after drop"}</span>
+                      </div>
+                      ${
+                        proof
+                          ? `
+                        <div class="proof-preview-row">
+                          <img src="${proof.dataUrl}" alt="Drop-off proof preview for ${escapeHtml(b.bundleId)}" class="proof-thumb" data-view-photo="${escapeHtml(proof.dataUrl)}" data-photo-title="Drop-off Proof • ${escapeHtml(b.bundleId)}">
+                          <div style="flex:1;min-width:0;">
+                            <div class="text-sm" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(proof.fileName)}</div>
+                            <div class="text-xs text-muted">Attached ${formatRelativeTime(proof.uploadedAt)}</div>
+                          </div>
+                          <button type="button" class="btn btn-ghost btn-sm" data-clear-photo="${escapeHtml(b.bundleId)}">Retake</button>
+                        </div>
+                      `
+                          : `
+                        <label class="proof-upload-trigger">
+                          ${icons.camera(18)}
+                          <span>Take or Upload Drop-off Photo</span>
+                          <input type="file" accept="image/*" capture="environment" class="sr-only" data-photo-input="${escapeHtml(b.bundleId)}">
+                        </label>
+                      `
+                      }
+                    </div>
+                  `;
+                    })()
+                  : ""
+              }
+
               <div class="flex flex-wrap items-center justify-between gap-3">
                 ${b.status === "CLAIMED" ? renderCountdownRing(b) : `<span class="badge badge-success">Picked up from hub</span>`}
-                ${
-                  b.status === "CLAIMED"
-                    ? `<button type="button" class="btn btn-warm btn-lg" data-pickup-bundle="${escapeHtml(b.bundleId)}" ${isBusy ? "disabled" : ""}>${icons.box()}<span>Picked up</span></button>`
-                    : `<button type="button" class="btn btn-success btn-lg" data-deliver-bundle="${escapeHtml(b.bundleId)}" ${isBusy ? "disabled" : ""}>${icons.check()}<span>Delivered</span></button>`
-                }
+                <div class="flex flex-wrap gap-2">
+                  ${
+                    b.status === "CLAIMED"
+                      ? `<button type="button" class="btn btn-secondary" data-release-bundle="${escapeHtml(b.bundleId)}" ${isBusy ? "disabled" : ""}><span>Release</span></button>
+                         <button type="button" class="btn btn-warm btn-lg" data-pickup-bundle="${escapeHtml(b.bundleId)}" ${isBusy ? "disabled" : ""}>${icons.box()}<span>Picked up</span></button>`
+                      : `<button type="button" class="btn btn-success btn-lg" data-deliver-bundle="${escapeHtml(b.bundleId)}" ${isBusy ? "disabled" : ""}>${icons.check()}<span>Delivered</span></button>`
+                  }
+                </div>
               </div>
             </article>
           `;
@@ -478,17 +663,41 @@ export function mount(container) {
             ? myDelivered
                 .map(
                   (b) => `
-              <article class="card flex items-center justify-between flex-wrap gap-3">
-                <div>
-                  <div class="flex items-center gap-2">
-                    <span class="badge badge-success">DELIVERED</span>
-                    <strong>${b.quantity} ${escapeHtml(b.itemType)}</strong>
+              <article class="card flex-col gap-3">
+                <div class="flex items-center justify-between flex-wrap gap-3">
+                  <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="badge badge-success">DELIVERED</span>
+                      ${b.deliveryPhoto ? `<span class="badge badge-frost">${icons.image(13)} Photo Proof Verified</span>` : `<span class="badge badge-warning">No drop photo yet</span>`}
+                      <strong>${b.quantity} ${escapeHtml(b.itemType)}</strong>
+                    </div>
+                    <div class="text-xs text-muted mt-1">
+                      ${escapeHtml(b.bundleId)} • ${escapeHtml(b.collectionPoint)} → ${escapeHtml(b.shelterName || "Shelter")}
+                    </div>
                   </div>
-                  <div class="text-xs text-muted mt-1">
-                    ${escapeHtml(b.bundleId)} • ${escapeHtml(b.collectionPoint)} → ${escapeHtml(b.shelterName || "Shelter")}
-                  </div>
+                  <span class="text-xs text-muted">${formatRelativeTime(b.updatedAt)}</span>
                 </div>
-                <span class="text-xs text-muted">${formatRelativeTime(b.updatedAt)}</span>
+
+                ${
+                  b.deliveryPhoto?.dataUrl
+                    ? `
+                  <div class="proof-preview-row">
+                    <img src="${b.deliveryPhoto.dataUrl}" alt="Delivered drop photo for ${escapeHtml(b.bundleId)}" class="proof-thumb" data-view-photo="${escapeHtml(b.deliveryPhoto.dataUrl)}" data-photo-title="Delivery Proof • ${escapeHtml(b.bundleId)}">
+                    <div style="flex:1;min-width:0;">
+                      <div class="text-sm" style="font-weight:600;">${escapeHtml(b.deliveryPhoto.fileName || "Drop-off photo")}</div>
+                      <div class="text-xs text-muted">${b.deliveryPhoto.note ? escapeHtml(b.deliveryPhoto.note) : `Uploaded ${formatRelativeTime(b.deliveryPhoto.uploadedAt)}`}</div>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" data-view-photo="${escapeHtml(b.deliveryPhoto.dataUrl)}" data-photo-title="Delivery Proof • ${escapeHtml(b.bundleId)}">View</button>
+                  </div>
+                `
+                    : `
+                  <label class="proof-upload-trigger">
+                    ${icons.camera(18)}
+                    <span>Upload Drop-off Photo</span>
+                    <input type="file" accept="image/*" capture="environment" class="sr-only" data-post-photo-input="${escapeHtml(b.bundleId)}">
+                  </label>
+                `
+                }
               </article>
             `
                 )
@@ -710,26 +919,258 @@ export function mount(container) {
     }
   }
 
-  async function handleDeliver(bundleId) {
+  function openPhotoLightbox(dataUrl, title) {
+    const dlg = openModal({
+      centered: true,
+      title: title || "Drop-off Proof Photo",
+      content: `
+        <div class="flex-col gap-3" style="align-items:center;">
+          <img src="${dataUrl}" alt="${escapeHtml(title || "Drop-off photo")}" style="max-width:100%;max-height:60vh;border-radius:14px;border:1px solid var(--border-default);">
+        </div>
+      `,
+      footer: `<button type="button" class="btn btn-primary" data-lb-close>Close</button>`
+    });
+    dlg.element.querySelector("[data-lb-close]")?.addEventListener("click", () => dlg.close());
+  }
+
+  function openRouteMapModal(bundleId) {
+    const appState = store.getState();
+    const bundle = (appState.bundles || []).find((b) => b.bundleId === bundleId);
+    if (!bundle) {
+      toast({ title: "Route not found", type: "warning" });
+      return;
+    }
+
+    let route = buildRouteLinks(bundle, appState);
+    let modalMapCtrl = null;
+
+    const dlg = openModal({
+      centered: true,
+      wide: true,
+      title: `Route Map • ${bundle.collectionPoint} → ${bundle.shelterName || "Shelter"}`,
+      content: `
+        <div class="flex-col gap-3">
+          <div class="route-leg-strip">
+            <div class="route-leg-step is-active">
+              <span class="route-leg-kicker">Pickup Point</span>
+              <span class="route-leg-title">${escapeHtml(bundle.collectionPoint)}</span>
+              <span class="text-xs text-muted">${escapeHtml(route.hub?.area || "Collection Point")}</span>
+            </div>
+            <span class="route-leg-arrow" aria-hidden="true">→</span>
+            <div class="route-leg-step is-active">
+              <span class="route-leg-kicker">Drop-off Point</span>
+              <span class="route-leg-title">${escapeHtml(bundle.shelterName || "Shelter")}</span>
+              <span class="text-xs text-muted">${escapeHtml(route.req?.location || bundle.shelterLocation || "Verified Shelter")} • ${route.pickupToDropKm.toFixed(1)} km</span>
+            </div>
+          </div>
+          <div class="route-map-modal-host" data-route-map-host></div>
+        </div>
+      `,
+      footer: `
+        <a class="btn btn-primary" data-modal-gmap-leg href="${route.pickupToDropUrl}" target="_blank" rel="noopener noreferrer">
+          ${icons.navigation(16)}
+          <span>Pickup → Drop in Google Maps</span>
+        </a>
+        <a class="btn btn-secondary" data-modal-gmap-trip href="${route.fullTripUrl}" target="_blank" rel="noopener noreferrer">
+          ${icons.map(16)}
+          <span>2-Stop Trip</span>
+        </a>
+        <button type="button" class="btn btn-ghost" data-route-map-close>Close</button>
+      `,
+      onClose: () => {
+        if (modalMapCtrl) {
+          modalMapCtrl.destroy();
+          modalMapCtrl = null;
+        }
+      }
+    });
+
+    const hostEl = dlg.element.querySelector("[data-route-map-host]");
+
+    const mountOrGate = () => {
+      const latestState = store.getState();
+      route = buildRouteLinks(bundle, latestState);
+
+      const legLink = dlg.element.querySelector("[data-modal-gmap-leg]");
+      const tripLink = dlg.element.querySelector("[data-modal-gmap-trip]");
+      if (legLink) legLink.href = route.pickupToDropUrl;
+      if (tripLink) tripLink.href = route.fullTripUrl;
+
+      if (modalMapCtrl) {
+        modalMapCtrl.destroy();
+        modalMapCtrl = null;
+      }
+
+      if (latestState.userLocation?.status === "granted") {
+        modalMapCtrl = createInteractiveMap(hostEl, {
+          userLocation: latestState.userLocation,
+          collectionPoints: route.hub ? [route.hub] : [],
+          requests: route.req ? [route.req] : [],
+          bundles: [bundle],
+          layers: { hubs: true, shelters: true, routes: true, heat: false }
+        });
+      } else {
+        hostEl.innerHTML = renderLocationGate(latestState.userLocation, { compact: true });
+      }
+    };
+
+    mountOrGate();
+
+    dlg.element.addEventListener("click", async (evt) => {
+      if (evt.target.closest("[data-route-map-close]")) {
+        dlg.close();
+        return;
+      }
+      if (evt.target.closest("[data-request-location]")) {
+        await store.requestUserLocation();
+        mountOrGate();
+      }
+    });
+  }
+
+  function openDropoffProofSheet(bundleId) {
+    let draftProof = pendingPhotos.get(bundleId) || null;
+    let dropNote = "";
+    const bundle = (store.getState().bundles || []).find((b) => b.bundleId === bundleId);
+
+    const dlg = openModal({
+      centered: true,
+      title: `Confirm Drop-off • ${bundleId}`,
+      content: `
+        <div class="flex-col gap-4">
+          <div class="card" style="background:var(--color-info-soft);border-color:rgba(59,130,196,0.3);padding:12px 14px;">
+            <div class="text-sm" style="font-weight:700;color:var(--color-info-text);">
+              ${bundle ? `${bundle.quantity} ${escapeHtml(bundle.itemType)} → ${escapeHtml(bundle.shelterName || "Shelter")}` : "Drop-off verification"}
+            </div>
+            <div class="text-xs text-secondary mt-1">
+              Upload a drop-off photo at the shelter door to complete this delivery.
+            </div>
+          </div>
+          <div data-modal-proof-zone></div>
+          <div class="field">
+            <label for="dropoff-note-input" class="heading-sm">Drop-off note (optional)</label>
+            <input id="dropoff-note-input" type="text" class="select-input" placeholder="e.g. Handed over to shelter night manager">
+          </div>
+        </div>
+      `,
+      footer: `
+        <button type="button" class="btn btn-secondary" data-proof-cancel>Cancel</button>
+        <button type="button" class="btn btn-success" data-proof-submit ${draftProof ? "" : "disabled"}>
+          ${icons.check(16)}
+          <span>Submit Photo &amp; Complete Drop-off</span>
+        </button>
+      `
+    });
+
+    const zone = dlg.element.querySelector("[data-modal-proof-zone]");
+    const submitBtn = dlg.element.querySelector("[data-proof-submit]");
+    const noteInput = dlg.element.querySelector("#dropoff-note-input");
+
+    function renderZone() {
+      if (!zone) return;
+      zone.innerHTML = draftProof
+        ? `
+        <div class="proof-preview-row">
+          <img src="${draftProof.dataUrl}" alt="Drop-off preview" class="proof-thumb">
+          <div style="flex:1;min-width:0;">
+            <div class="text-sm" style="font-weight:700;">${escapeHtml(draftProof.fileName)}</div>
+            <div class="text-xs text-muted">Ready to upload</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" data-modal-retake>Retake</button>
+        </div>
+      `
+        : `
+        <label class="proof-upload-trigger">
+          ${icons.camera(20)}
+          <span>Take or Choose Drop-off Photo</span>
+          <input type="file" accept="image/*" capture="environment" class="sr-only" data-modal-file>
+        </label>
+      `;
+      if (submitBtn) submitBtn.disabled = !draftProof;
+    }
+
+    dlg.element.addEventListener("change", async (e) => {
+      const input = e.target.closest("[data-modal-file]");
+      const file = input?.files?.[0];
+      if (!file) return;
+      try {
+        draftProof = await compressPhotoFile(file);
+        pendingPhotos.set(bundleId, draftProof);
+        renderZone();
+      } catch (err) {
+        toast({ title: "Photo error", message: err.message, type: "danger" });
+      }
+    });
+
+    dlg.element.addEventListener("click", (e) => {
+      if (e.target.closest("[data-modal-retake]")) {
+        draftProof = null;
+        pendingPhotos.delete(bundleId);
+        renderZone();
+      } else if (e.target.closest("[data-proof-cancel]")) {
+        dlg.close();
+      } else if (e.target.closest("[data-proof-submit]") && draftProof) {
+        dropNote = noteInput?.value.trim() || "";
+        const payload = { ...draftProof, note: dropNote };
+        pendingPhotos.set(bundleId, payload);
+        dlg.close();
+        finalizeDelivery(bundleId, payload);
+      }
+    });
+
+    renderZone();
+  }
+
+  async function finalizeDelivery(bundleId, proof) {
     if (actionBusyIds.has(bundleId) || destroyed) return;
     actionBusyIds.add(bundleId);
     render();
     try {
-      const updated = await api.deliverBundle(bundleId);
+      const updated = await api.deliverBundle(bundleId, proof);
       if (destroyed) return;
+      pendingPhotos.delete(bundleId);
       if (updated) {
         const cur = store.getState().bundles || [];
         store.setState({
           bundles: cur.map((b) => (b.bundleId === bundleId ? updated : b))
         });
       }
-      toast({ title: "Delivery completed!", message: `Thank you for warming Coimbatore!`, type: "success" });
+      toast({
+        title: "Delivery & photo proof saved!",
+        message: `${bundleId} confirmed with drop-off photo.`,
+        type: "success"
+      });
       actionBusyIds.delete(bundleId);
       render();
       await store.syncAll({ silent: true });
     } catch (err) {
       if (destroyed) return;
       toast({ title: "Delivery update failed", message: err.message, type: "danger" });
+      actionBusyIds.delete(bundleId);
+      render();
+    }
+  }
+
+  async function handleDeliver(bundleId) {
+    if (actionBusyIds.has(bundleId) || destroyed) return;
+    openDropoffProofSheet(bundleId);
+  }
+
+  async function handleRelease(bundleId) {
+    if (actionBusyIds.has(bundleId) || destroyed) return;
+    const profile = store.getState().volunteerProfile;
+    actionBusyIds.add(bundleId);
+    render();
+    try {
+      await api.releaseBundle(bundleId, profile?.volunteerName || "Ravi");
+      if (destroyed) return;
+      toast({ title: "Hold released", message: `${bundleId} is available for other volunteers again.`, type: "info" });
+      actionBusyIds.delete(bundleId);
+      render();
+      await store.syncAll({ silent: true });
+    } catch (err) {
+      if (destroyed) return;
+      toast({ title: "Could not release", message: err.message, type: "danger" });
       actionBusyIds.delete(bundleId);
       render();
     }
@@ -775,14 +1216,70 @@ export function mount(container) {
       handlePickup(pickupBtn.dataset.pickupBundle);
       return;
     }
+    const releaseBtn = e.target.closest("[data-release-bundle]");
+    if (releaseBtn) {
+      handleRelease(releaseBtn.dataset.releaseBundle);
+      return;
+    }
     const deliverBtn = e.target.closest("[data-deliver-bundle]");
     if (deliverBtn) {
       handleDeliver(deliverBtn.dataset.deliverBundle);
       return;
     }
+    const clearPhotoBtn = e.target.closest("[data-clear-photo]");
+    if (clearPhotoBtn) {
+      pendingPhotos.delete(clearPhotoBtn.dataset.clearPhoto);
+      render();
+      return;
+    }
+    const routeMapBtn = e.target.closest("[data-route-map]");
+    if (routeMapBtn) {
+      openRouteMapModal(routeMapBtn.dataset.routeMap);
+      return;
+    }
+    const viewPhotoEl = e.target.closest("[data-view-photo]");
+    if (viewPhotoEl) {
+      openPhotoLightbox(viewPhotoEl.dataset.viewPhoto, viewPhotoEl.dataset.photoTitle);
+      return;
+    }
     const ackBtn = e.target.closest("[data-ack-review]");
     if (ackBtn) {
       handleAcknowledge(ackBtn.dataset.ackReview);
+    }
+  }
+
+  async function onChange(e) {
+    const inlineInput = e.target.closest("[data-photo-input]");
+    if (inlineInput && inlineInput.files?.[0]) {
+      const bundleId = inlineInput.dataset.photoInput;
+      try {
+        const compressed = await compressPhotoFile(inlineInput.files[0]);
+        pendingPhotos.set(bundleId, compressed);
+        toast({ title: "Photo attached", message: `Ready to submit ${bundleId} delivery.`, type: "info" });
+        render();
+      } catch (err) {
+        toast({ title: "Photo upload failed", message: err.message, type: "danger" });
+      }
+      return;
+    }
+
+    const postInput = e.target.closest("[data-post-photo-input]");
+    if (postInput && postInput.files?.[0]) {
+      const bundleId = postInput.dataset.postPhotoInput;
+      try {
+        const compressed = await compressPhotoFile(postInput.files[0]);
+        const updated = await api.uploadDeliveryProof(bundleId, compressed);
+        if (updated) {
+          const cur = store.getState().bundles || [];
+          store.setState({
+            bundles: cur.map((b) => (b.bundleId === bundleId ? { ...b, ...updated } : b))
+          });
+        }
+        toast({ title: "Drop-off photo saved", message: `Photo proof attached to ${bundleId}.`, type: "success" });
+        await store.syncAll({ silent: true });
+      } catch (err) {
+        toast({ title: "Could not save photo", message: err.message, type: "danger" });
+      }
     }
   }
 
@@ -818,6 +1315,7 @@ export function mount(container) {
 
   tickTimer = setInterval(updateCountdownsInPlace, 1000);
   container.addEventListener("click", onClick);
+  container.addEventListener("change", onChange);
   const cleanupPull = setupPullToRefresh(container, () => store.syncAll());
   const unsub = store.subscribe(() => render());
 
@@ -832,6 +1330,7 @@ export function mount(container) {
     reconnectingState.forEach((entry) => clearTimeout(entry.timerId));
     reconnectingState.clear();
     container.removeEventListener("click", onClick);
+    container.removeEventListener("change", onChange);
     cleanupPull();
     unsub();
   };

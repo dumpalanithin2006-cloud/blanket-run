@@ -27,36 +27,46 @@ const ROUTES = {
 };
 
 const ALL_NAV = [
-  { route: "home", label: "Home", icon: () => icons.home(20), roles: ["donor", "shelter", "volunteer", "admin"] },
-  { route: "donor", label: "Donate", icon: () => icons.donor(20), roles: ["donor", "admin"] },
-  { route: "shelter", label: "Shelter", icon: () => icons.shelter(20), roles: ["shelter", "admin"] },
-  { route: "volunteer", label: "Volunteer", icon: () => icons.volunteer(20), roles: ["volunteer", "admin"] },
-  { route: "admin", label: "Admin", icon: () => icons.admin(20), roles: ["admin"] },
-  { route: "map", label: "City Map", icon: () => icons.map(20), roles: ["donor", "shelter", "volunteer", "admin"] },
-  { route: "profile", label: "Profile", icon: () => icons.profile(20), roles: ["donor", "shelter", "volunteer", "admin"] }
+  { route: "home", label: "Home", icon: () => icons.home(17) },
+  { route: "donor", label: "Donate", icon: () => icons.donor(17) },
+  { route: "shelter", label: "Shelters", icon: () => icons.shelter(17) },
+  { route: "volunteer", label: "Volunteer", icon: () => icons.volunteer(17) },
+  { route: "map", label: "Relief Map", icon: () => icons.map(17) },
+  { route: "admin", label: "Admin", icon: () => icons.admin(17) },
+  { route: "profile", label: "Profile", icon: () => icons.profile(17) }
 ];
 
-function getActivityRouteForRole(role) {
-  if (role === "donor") return "donor";
-  if (role === "shelter") return "shelter";
-  return "admin";
-}
+function renderTopTaskbar(state, currentRoute) {
+  const navTargets = [
+    document.getElementById("top-taskbar-inline"),
+    document.getElementById("top-taskbar")
+  ].filter(Boolean);
 
-function renderSidebarNav(state, currentRoute) {
-  const navEl = document.getElementById("sidebar-nav");
-  if (!navEl) return;
+  const availableCount = (state.bundles || []).filter((b) => b.status === "AVAILABLE").length;
+  const pendingCount = (state.requests || []).filter((r) => r.approvalStatus === "PENDING").length;
 
-  const visibleItems = ALL_NAV.filter((item) => item.roles.includes(state.role));
-  navEl.innerHTML = visibleItems
-    .map(
-      (item) => `
-      <a href="#/${item.route}" class="nav-item ${currentRoute === item.route ? "is-active" : ""}" aria-current="${currentRoute === item.route ? "page" : "false"}" title="${escapeHtml(item.label)}">
-        <span style="flex-shrink:0;">${item.icon()}</span>
-        <span class="nav-label">${escapeHtml(item.label)}</span>
+  const navMarkup = ALL_NAV.map((item) => {
+    const badgeCount =
+      item.route === "volunteer"
+        ? availableCount
+        : item.route === "admin"
+          ? pendingCount
+          : 0;
+    const badgeHtml =
+      badgeCount > 0 ? `<span class="top-tab-badge">${badgeCount}</span>` : "";
+
+    return `
+      <a href="#/${item.route}" class="top-tab ${currentRoute === item.route ? "is-active" : ""}" aria-current="${currentRoute === item.route ? "page" : "false"}">
+        <span style="flex-shrink:0;display:grid;place-items:center;">${item.icon()}</span>
+        <span>${escapeHtml(item.label)}</span>
+        ${badgeHtml}
       </a>
-    `
-    )
-    .join("");
+    `;
+  }).join("");
+
+  navTargets.forEach((el) => {
+    el.innerHTML = navMarkup;
+  });
 
   const userName =
     state.role === "volunteer"
@@ -67,36 +77,14 @@ function renderSidebarNav(state, currentRoute) {
       ? state.shelterName
       : "Ops Admin";
 
-  const avatarEl = document.getElementById("sidebar-avatar");
-  const nameEl = document.getElementById("sidebar-username");
-  const roleEl = document.getElementById("sidebar-role");
+  const avatarEl = document.getElementById("topbar-avatar");
+  const nameEl = document.getElementById("topbar-username");
+  const roleSelectEl = document.getElementById("topbar-role-select");
   if (avatarEl) avatarEl.textContent = getInitials(userName);
   if (nameEl) nameEl.textContent = userName;
-  if (roleEl) roleEl.textContent = state.role;
-}
-
-function renderBottomNav(state, currentRoute) {
-  const bottomEl = document.getElementById("bottom-nav");
-  if (!bottomEl) return;
-  const activityRoute = getActivityRouteForRole(state.role);
-  const tabs = [
-    { route: "home", label: "Home", icon: icons.home(20), active: currentRoute === "home" },
-    { route: "volunteer", label: "Volunteer", icon: icons.volunteer(20), active: currentRoute === "volunteer" },
-    { route: "map", label: "Map", icon: icons.map(20), active: currentRoute === "map" },
-    { route: activityRoute, label: "Activity", icon: icons.admin(20), active: ["donor", "shelter", "admin"].includes(currentRoute) },
-    { route: "profile", label: "Profile", icon: icons.profile(20), active: currentRoute === "profile" }
-  ];
-
-  bottomEl.innerHTML = tabs
-    .map(
-      (t) => `
-      <a href="#/${t.route}" class="bottom-tab ${t.active ? "is-active" : ""}" aria-current="${t.active ? "page" : "false"}">
-        <span class="bottom-tab-pill">${t.icon}</span>
-        <span>${t.label}</span>
-      </a>
-    `
-    )
-    .join("");
+  if (roleSelectEl && roleSelectEl.value !== state.role) {
+    roleSelectEl.value = state.role;
+  }
 }
 
 function renderThemeIcon() {
@@ -319,29 +307,26 @@ function registerServiceWorker() {
 }
 
 function bootstrap() {
-  const shellEl = document.getElementById("app-shell");
   const viewportEl = document.getElementById("page-viewport");
   const titleEl = document.getElementById("topbar-title");
   const globalOfflineEl = document.getElementById("global-offline-banner");
   let notifOpen = false;
 
   function syncShell(state) {
-    shellEl?.classList.toggle("is-collapsed", Boolean(state.sidebarCollapsed));
     if (globalOfflineEl) {
       globalOfflineEl.hidden = state.online;
     }
     const route = getCurrentRoute();
-    renderSidebarNav(state, route);
-    renderBottomNav(state, route);
+    renderTopTaskbar(state, route);
     renderThemeIcon();
     renderNotifications(state, notifOpen);
   }
 
-  document.getElementById("sidebar-collapse-btn")?.addEventListener("click", () => {
-    store.setSidebarCollapsed(!store.getState().sidebarCollapsed);
+  document.getElementById("topbar-role-select")?.addEventListener("change", (e) => {
+    store.setRole(e.target.value);
   });
 
-  document.getElementById("sidebar-user-btn")?.addEventListener("click", () => {
+  document.getElementById("topbar-user-btn")?.addEventListener("click", () => {
     navigate("profile");
   });
 
