@@ -7,6 +7,7 @@
 import * as api from "../api.js";
 import * as store from "../store.js";
 import { icons } from "../icons.js";
+import { evaluateCompliance, SAMPLE_COMPLIANCE_APPLICATIONS } from "../compliance.js";
 import { toast, openModal, emptyState } from "../ui.js";
 import { escapeHtml, formatRelativeTime } from "../utils.js";
 
@@ -41,10 +42,22 @@ export function mount(container) {
     location:
       initLoc?.status === "granted" && initLoc.label
         ? initLoc.label
-        : "Ukkadam, Coimbatore",
+        : "Ukkadam, Coimbatore 641001",
     itemType: "Blankets",
     quantity: 25,
     urgency: "URGENT",
+    kycExpanded: true,
+    entityType: "Trust",
+    regNumber: "",
+    darpanId: "",
+    panNumber: "",
+    cert80g: "",
+    cert12a: "",
+    bankAccountName: "",
+    bankAccountNumber: "",
+    ifsc: "",
+    contactInfo: "",
+    extractedDocumentTexts: "",
     submitting: false,
     filterShelter: "ALL",
     errors: {}
@@ -179,6 +192,20 @@ export function mount(container) {
               <h3 class="heading-md">${escapeHtml(req.shelterName)}</h3>
               ${urgencyBadge(req.urgency)}
               ${approvalBadge(req.approvalStatus)}
+              ${
+                req.complianceProfile
+                  ? (() => {
+                      const comp = evaluateCompliance(req.complianceProfile);
+                      const cls =
+                        comp.recommendedStatus === "READY FOR APPROVAL"
+                          ? "badge-success"
+                          : comp.recommendedStatus === "REJECT - HIGH RISK"
+                          ? "badge-danger"
+                          : "badge-warning";
+                      return `<span class="badge ${cls}">KYC ${comp.score}/5</span>`;
+                    })()
+                  : ""
+              }
             </div>
             <div class="text-xs text-muted mt-1">
               ${escapeHtml(req.requestId)} • ${escapeHtml(req.location)} • Updated ${formatRelativeTime(req.updatedAt)}
@@ -308,6 +335,92 @@ export function mount(container) {
               </div>
             </div>
 
+            <!-- Indian NGO / Shelter KYC & Document Verification Section -->
+            <div class="card" style="background:var(--bg-surface-2);padding:14px;border-radius:14px;">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <div class="flex items-center gap-2">
+                  ${icons.shield(16)}
+                  <strong class="heading-sm">NGO / Shelter Compliance & KYC</strong>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" data-sh-toggle-kyc>
+                  ${formState.kycExpanded ? "Hide KYC Fields" : "Show KYC Fields"}
+                </button>
+              </div>
+              ${
+                formState.kycExpanded
+                  ? `
+                <div class="flex-col gap-3 mt-3">
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" class="chip" data-sh-load-sample="0">Fill Clean Trust Sample</button>
+                    <button type="button" class="chip" data-sh-load-sample="2">Fill High-Risk PAN Sample</button>
+                  </div>
+
+                  <div class="grid-2">
+                    <div class="field">
+                      <label for="sh-entity" class="text-xs text-muted" style="font-weight:700;">Entity Type</label>
+                      <select id="sh-entity" class="input-plain mt-1">
+                        <option value="Trust" ${formState.entityType === "Trust" ? "selected" : ""}>Trust</option>
+                        <option value="Society" ${formState.entityType === "Society" ? "selected" : ""}>Society</option>
+                        <option value="Section 8 Company" ${formState.entityType === "Section 8 Company" ? "selected" : ""}>Section 8 Company</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="sh-pan" class="text-xs text-muted" style="font-weight:700;">Organizational PAN (4th char T/A/C)</label>
+                      <input id="sh-pan" type="text" class="input-plain mt-1" placeholder="AABTS4921K" value="${escapeHtml(formState.panNumber)}">
+                    </div>
+                  </div>
+
+                  <div class="grid-2">
+                    <div class="field">
+                      <label for="sh-reg" class="text-xs text-muted" style="font-weight:700;">Registration Number</label>
+                      <input id="sh-reg" type="text" class="input-plain mt-1" placeholder="TN-CBE-TR-2019-0418" value="${escapeHtml(formState.regNumber)}">
+                    </div>
+                    <div class="field">
+                      <label for="sh-darpan" class="text-xs text-muted" style="font-weight:700;">NGO Darpan ID</label>
+                      <input id="sh-darpan" type="text" class="input-plain mt-1" placeholder="TN/2020/0264819" value="${escapeHtml(formState.darpanId)}">
+                    </div>
+                  </div>
+
+                  <div class="grid-2">
+                    <div class="field">
+                      <label for="sh-80g" class="text-xs text-muted" style="font-weight:700;">80G Certificate No.</label>
+                      <input id="sh-80g" type="text" class="input-plain mt-1" placeholder="AABTS4921KF20221" value="${escapeHtml(formState.cert80g)}">
+                    </div>
+                    <div class="field">
+                      <label for="sh-12a" class="text-xs text-muted" style="font-weight:700;">12A Certificate No.</label>
+                      <input id="sh-12a" type="text" class="input-plain mt-1" placeholder="AABTS4921KE20214" value="${escapeHtml(formState.cert12a)}">
+                    </div>
+                  </div>
+
+                  <div class="grid-2">
+                    <div class="field">
+                      <label for="sh-bank-name" class="text-xs text-muted" style="font-weight:700;">Bank Account Holder Name</label>
+                      <input id="sh-bank-name" type="text" class="input-plain mt-1" placeholder="Organization account name" value="${escapeHtml(formState.bankAccountName)}">
+                    </div>
+                    <div class="field">
+                      <label for="sh-bank-ifsc" class="text-xs text-muted" style="font-weight:700;">Account No. & IFSC</label>
+                      <div class="flex gap-2 mt-1">
+                        <input id="sh-bank-num" type="text" class="input-plain" placeholder="Account No." value="${escapeHtml(formState.bankAccountNumber)}">
+                        <input id="sh-bank-ifsc" type="text" class="input-plain" placeholder="IFSC" style="max-width:130px;" value="${escapeHtml(formState.ifsc)}">
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label for="sh-contact" class="text-xs text-muted" style="font-weight:700;">Authorized Contact (Phone / Email)</label>
+                    <input id="sh-contact" type="text" class="input-plain mt-1" placeholder="+91 98422 77810 / trustee@org.in" value="${escapeHtml(formState.contactInfo)}">
+                  </div>
+
+                  <div class="field">
+                    <label for="sh-ocr" class="text-xs text-muted" style="font-weight:700;">Uploaded Documents OCR / Extracted Text</label>
+                    <textarea id="sh-ocr" rows="3" class="input-plain mt-1" placeholder="Paste extracted OCR text from Registration Certificate, PAN Card, 80G/12A & Cancelled Cheque...">${escapeHtml(formState.extractedDocumentTexts)}</textarea>
+                  </div>
+                </div>
+              `
+                  : `<p class="text-xs text-muted mt-2">Expand to attach PAN, NGO Darpan ID, 12A/80G, and Bank Cheque details for automated Admin pre-verification.</p>`
+              }
+            </div>
+
             <button type="submit" class="btn btn-primary btn-lg mt-2" ${formState.submitting ? "disabled" : ""}>
               ${formState.submitting ? '<span class="spinner"></span><span>Submitting...</span>' : `${icons.shelter()}<span>Submit Shelter Request</span>`}
             </button>
@@ -393,13 +506,37 @@ export function mount(container) {
 
     try {
       const uLoc = store.getState().userLocation;
+      const hasKycFields =
+        formState.panNumber.trim() ||
+        formState.regNumber.trim() ||
+        formState.darpanId.trim() ||
+        formState.extractedDocumentTexts.trim();
       const created = await api.createRequest({
         shelterName: formState.shelterName.trim(),
         location: formState.location.trim(),
         itemType: formState.itemType,
         quantity: Number(formState.quantity),
         urgency: formState.urgency,
-        ...(uLoc?.status === "granted" && uLoc.lat != null ? { lat: uLoc.lat, lng: uLoc.lng } : {})
+        ...(uLoc?.status === "granted" && uLoc.lat != null ? { lat: uLoc.lat, lng: uLoc.lng } : {}),
+        ...(hasKycFields
+          ? {
+              complianceProfile: {
+                orgName: formState.shelterName.trim(),
+                entityType: formState.entityType,
+                regNumber: formState.regNumber.trim(),
+                darpanId: formState.darpanId.trim(),
+                panNumber: formState.panNumber.trim().toUpperCase(),
+                cert80g: formState.cert80g.trim(),
+                cert12a: formState.cert12a.trim(),
+                bankAccountName: formState.bankAccountName.trim(),
+                bankAccountNumber: formState.bankAccountNumber.trim(),
+                ifsc: formState.ifsc.trim().toUpperCase(),
+                address: formState.location.trim(),
+                contactInfo: formState.contactInfo.trim(),
+                extractedDocumentTexts: formState.extractedDocumentTexts.trim()
+              }
+            }
+          : {})
       });
       if (destroyed) return;
       formState.submitting = false;
@@ -421,6 +558,33 @@ export function mount(container) {
   }
 
   function onClick(e) {
+    const loadSampleBtn = e.target.closest("[data-sh-load-sample]");
+    if (loadSampleBtn) {
+      const sample = SAMPLE_COMPLIANCE_APPLICATIONS[Number(loadSampleBtn.dataset.shLoadSample)];
+      if (sample) {
+        formState.shelterName = sample.orgName;
+        formState.location = sample.address;
+        formState.entityType = sample.entityType;
+        formState.regNumber = sample.regNumber;
+        formState.darpanId = sample.darpanId;
+        formState.panNumber = sample.panNumber;
+        formState.cert80g = sample.cert80g;
+        formState.cert12a = sample.cert12a;
+        formState.bankAccountName = sample.bankAccountName;
+        formState.bankAccountNumber = sample.bankAccountNumber;
+        formState.ifsc = sample.ifsc;
+        formState.contactInfo = sample.contactInfo;
+        formState.extractedDocumentTexts = sample.extractedDocumentTexts;
+        formState.errors = {};
+        render();
+      }
+      return;
+    }
+    if (e.target.closest("[data-sh-toggle-kyc]")) {
+      formState.kycExpanded = !formState.kycExpanded;
+      render();
+      return;
+    }
     if (e.target.closest("[data-sh-use-loc]")) {
       store.requestUserLocation().then((loc) => {
         if (!destroyed && loc?.status === "granted" && loc.label) {
@@ -473,6 +637,28 @@ export function mount(container) {
     } else if (e.target.id === "sh-qty") {
       formState.quantity = e.target.value;
       formState.errors.quantity = "";
+    } else if (e.target.id === "sh-entity") {
+      formState.entityType = e.target.value;
+    } else if (e.target.id === "sh-pan") {
+      formState.panNumber = e.target.value;
+    } else if (e.target.id === "sh-reg") {
+      formState.regNumber = e.target.value;
+    } else if (e.target.id === "sh-darpan") {
+      formState.darpanId = e.target.value;
+    } else if (e.target.id === "sh-80g") {
+      formState.cert80g = e.target.value;
+    } else if (e.target.id === "sh-12a") {
+      formState.cert12a = e.target.value;
+    } else if (e.target.id === "sh-bank-name") {
+      formState.bankAccountName = e.target.value;
+    } else if (e.target.id === "sh-bank-num") {
+      formState.bankAccountNumber = e.target.value;
+    } else if (e.target.id === "sh-bank-ifsc") {
+      formState.ifsc = e.target.value;
+    } else if (e.target.id === "sh-contact") {
+      formState.contactInfo = e.target.value;
+    } else if (e.target.id === "sh-ocr") {
+      formState.extractedDocumentTexts = e.target.value;
     }
   }
 
