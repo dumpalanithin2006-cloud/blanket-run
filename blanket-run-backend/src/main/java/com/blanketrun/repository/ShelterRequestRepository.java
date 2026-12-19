@@ -1,3 +1,4 @@
+
 package com.blanketrun.repository;
 
 import com.blanketrun.model.ShelterRequest;
@@ -37,7 +38,8 @@ public class ShelterRequestRepository {
             if (statusFilter != null) {
                 scanBuilder.filterExpression("#status = :status")
                         .expressionAttributeNames(Map.of("#status", "status"))
-                        .expressionAttributeValues(Map.of(":status", AttributeValue.fromS(statusFilter.name())));
+                        .expressionAttributeValues(Map.of(
+                                ":status", AttributeValue.fromS(statusFilter.name())));
             }
 
             if (exclusiveStartKey != null && !exclusiveStartKey.isEmpty()) {
@@ -45,10 +47,14 @@ public class ShelterRequestRepository {
             }
 
             ScanResponse response = dynamoDb.scan(scanBuilder.build());
+
             for (Map<String, AttributeValue> item : response.items()) {
                 results.add(fromItem(item));
             }
-            exclusiveStartKey = response.hasLastEvaluatedKey() ? response.lastEvaluatedKey() : null;
+
+            exclusiveStartKey = response.hasLastEvaluatedKey()
+                    ? response.lastEvaluatedKey() : null;
+
         } while (exclusiveStartKey != null && !exclusiveStartKey.isEmpty());
 
         return results;
@@ -56,15 +62,28 @@ public class ShelterRequestRepository {
 
     public ShelterRequest create(ShelterRequest shelterRequest) {
         Map<String, AttributeValue> item = new HashMap<>();
+
         item.put("id", AttributeValue.fromS(shelterRequest.getId()));
         item.put("shelterName", AttributeValue.fromS(shelterRequest.getShelterName()));
         item.put("itemNeeded", AttributeValue.fromS(shelterRequest.getItemNeeded()));
-        item.put("quantity", AttributeValue.fromN(Integer.toString(shelterRequest.getQuantity())));
+
+        if (shelterRequest.getItemType() != null) {
+            item.put("itemType", AttributeValue.fromS(shelterRequest.getItemType()));
+        }
+
+        if (shelterRequest.getLocation() != null) {
+            item.put("location", AttributeValue.fromS(shelterRequest.getLocation()));
+        }
+
+        item.put("quantity", AttributeValue.fromN(
+                Integer.toString(shelterRequest.getQuantity())));
         item.put("urgency", AttributeValue.fromS(shelterRequest.getUrgency().name()));
         item.put("status", AttributeValue.fromS(shelterRequest.getStatus().name()));
+
         if (shelterRequest.getNotes() != null) {
             item.put("notes", AttributeValue.fromS(shelterRequest.getNotes()));
         }
+
         item.put("createdAt", AttributeValue.fromS(shelterRequest.getCreatedAt()));
         item.put("updatedAt", AttributeValue.fromS(shelterRequest.getUpdatedAt()));
 
@@ -77,6 +96,7 @@ public class ShelterRequestRepository {
         return shelterRequest;
     }
 
+    // Backward-compatible method for existing callers and tests.
     public ShelterRequest partialUpdate(
             String id,
             String itemNeeded,
@@ -86,6 +106,33 @@ public class ShelterRequestRepository {
             String notes,
             boolean clearNotes,
             String updatedAtIso) {
+
+        return partialUpdate(
+                id,
+                itemNeeded,
+                null,
+                null,
+                quantity,
+                urgency,
+                status,
+                notes,
+                clearNotes,
+                updatedAtIso);
+    }
+
+    // Extended method supporting itemType and location.
+    public ShelterRequest partialUpdate(
+            String id,
+            String itemNeeded,
+            String itemType,
+            String location,
+            Integer quantity,
+            ShelterUrgency urgency,
+            ShelterRequestStatus status,
+            String notes,
+            boolean clearNotes,
+            String updatedAtIso) {
+
         List<String> setClauses = new ArrayList<>();
         List<String> removeClauses = new ArrayList<>();
         Map<String, String> names = new HashMap<>();
@@ -98,19 +145,34 @@ public class ShelterRequestRepository {
             setClauses.add("itemNeeded = :itemNeeded");
             values.put(":itemNeeded", AttributeValue.fromS(itemNeeded));
         }
+
+        if (itemType != null) {
+            setClauses.add("itemType = :itemType");
+            values.put(":itemType", AttributeValue.fromS(itemType));
+        }
+
+        if (location != null) {
+            setClauses.add("#location = :location");
+            names.put("#location", "location");
+            values.put(":location", AttributeValue.fromS(location));
+        }
+
         if (quantity != null) {
             setClauses.add("quantity = :quantity");
             values.put(":quantity", AttributeValue.fromN(Integer.toString(quantity)));
         }
+
         if (urgency != null) {
             setClauses.add("urgency = :urgency");
             values.put(":urgency", AttributeValue.fromS(urgency.name()));
         }
+
         if (status != null) {
             setClauses.add("#status = :status");
             names.put("#status", "status");
             values.put(":status", AttributeValue.fromS(status.name()));
         }
+
         if (clearNotes) {
             removeClauses.add("notes");
         } else if (notes != null) {
@@ -120,6 +182,7 @@ public class ShelterRequestRepository {
 
         StringBuilder expression = new StringBuilder("SET ")
                 .append(String.join(", ", setClauses));
+
         if (!removeClauses.isEmpty()) {
             expression.append(" REMOVE ").append(String.join(", ", removeClauses));
         }
@@ -137,14 +200,18 @@ public class ShelterRequestRepository {
         }
 
         UpdateItemResponse response = dynamoDb.updateItem(builder.build());
+
         return fromItem(response.attributes());
     }
 
     private ShelterRequest fromItem(Map<String, AttributeValue> item) {
         ShelterRequest req = new ShelterRequest();
+
         req.setId(getString(item, "id"));
         req.setShelterName(getString(item, "shelterName"));
         req.setItemNeeded(getString(item, "itemNeeded"));
+        req.setItemType(getString(item, "itemType"));
+        req.setLocation(getString(item, "location"));
         req.setQuantity(getInteger(item, "quantity"));
 
         String urgencyStr = getString(item, "urgency");
@@ -160,6 +227,7 @@ public class ShelterRequestRepository {
         req.setNotes(getString(item, "notes"));
         req.setCreatedAt(getString(item, "createdAt"));
         req.setUpdatedAt(getString(item, "updatedAt"));
+
         return req;
     }
 
@@ -170,6 +238,7 @@ public class ShelterRequestRepository {
 
     private static Integer getInteger(Map<String, AttributeValue> item, String key) {
         AttributeValue attr = item.get(key);
-        return (attr != null && attr.n() != null) ? Integer.parseInt(attr.n()) : null;
+        return (attr != null && attr.n() != null)
+                ? Integer.parseInt(attr.n()) : null;
     }
 }

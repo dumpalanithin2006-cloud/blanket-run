@@ -20,6 +20,18 @@ public final class AppConfig {
         return getEnvOrDefault("DONATIONS_TABLE", "blanket-run-donations");
     }
 
+    public static String getBundlesTable() {
+        return getEnvOrDefault("BUNDLES_TABLE", "blanket-run-bundles");
+    }
+
+    public static String getAuditTable() {
+        return getEnvOrDefault("AUDIT_TABLE", "blanket-run-audit");
+    }
+
+    public static String getIdempotencyTable() {
+        return getEnvOrDefault("IDEMPOTENCY_TABLE", "blanket-run-idempotency");
+    }
+
     public static long getClaimTtlSeconds() {
         String raw = System.getenv("CLAIM_TTL_SECONDS");
         if (raw == null || raw.isBlank()) {

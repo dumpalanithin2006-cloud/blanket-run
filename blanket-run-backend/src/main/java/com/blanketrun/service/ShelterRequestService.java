@@ -1,3 +1,4 @@
+
 package com.blanketrun.service;
 
 import com.blanketrun.dto.CreateShelterRequestDto;
@@ -30,31 +31,67 @@ public class ShelterRequestService {
 
     public List<ShelterRequest> listShelterRequests(String statusParam) {
         ShelterRequestStatus statusFilter = null;
+
         if (statusParam != null && !statusParam.isBlank()) {
-            statusFilter = Validator.parseEnum(statusParam, ShelterRequestStatus.class, "status");
+            statusFilter = Validator.parseEnum(
+                    statusParam, ShelterRequestStatus.class, "status");
         }
+
         return repository.findAll(statusFilter);
     }
 
     public ShelterRequest createShelterRequest(CreateShelterRequestDto dto) {
         String shelterName = Validator.requireNonBlank(
-                dto.getShelterName(), "shelterName", 1, Validator.MAX_SHELTER_NAME_LENGTH);
-        String itemNeeded = Validator.requireNonBlank(
-                dto.getItemNeeded(), "itemNeeded", 1, Validator.MAX_ITEM_NEEDED_LENGTH);
-        int quantity = Validator.requirePositiveInt(dto.getQuantity(), "quantity", 1, MAX_QUANTITY);
+                dto.getShelterName(), "shelterName",
+                1, Validator.MAX_SHELTER_NAME_LENGTH);
 
-        ShelterUrgency urgency = ShelterUrgency.MEDIUM;
-        if (dto.getUrgency() != null && !dto.getUrgency().isBlank()) {
-            urgency = Validator.parseEnum(dto.getUrgency(), ShelterUrgency.class, "urgency");
+        String itemNeeded = dto.getItemNeeded();
+
+        if (itemNeeded == null || itemNeeded.isBlank()) {
+            itemNeeded = dto.getItemType();
         }
 
-        String notes = Validator.optionalTrimmed(dto.getNotes(), "notes", Validator.MAX_NOTES_LENGTH);
+        itemNeeded = Validator.requireNonBlank(
+                itemNeeded, "itemNeeded",
+                1, Validator.MAX_ITEM_NEEDED_LENGTH);
+
+        String itemType = optionalItemType(dto.getItemType());
+
+        // Location is optional for backward compatibility.
+        String location = dto.getLocation();
+
+        if (location != null && !location.isBlank()) {
+            location = location.trim();
+
+            if (location.length() > 200) {
+                throw new ValidationException(
+                        "location must not exceed 200 characters.");
+            }
+        } else {
+            location = null;
+        }
+
+        int quantity = Validator.requirePositiveInt(
+                dto.getQuantity(), "quantity", 1, MAX_QUANTITY);
+
+        ShelterUrgency urgency = ShelterUrgency.MEDIUM;
+
+        if (dto.getUrgency() != null && !dto.getUrgency().isBlank()) {
+            urgency = Validator.parseEnum(
+                    dto.getUrgency(), ShelterUrgency.class, "urgency");
+        }
+
+        String notes = Validator.optionalTrimmed(
+                dto.getNotes(), "notes", Validator.MAX_NOTES_LENGTH);
+
         String nowIso = DateTimeFormatter.ISO_INSTANT.format(clock.instant());
 
         ShelterRequest request = new ShelterRequest();
         request.setId(UUID.randomUUID().toString());
         request.setShelterName(shelterName);
         request.setItemNeeded(itemNeeded);
+        request.setItemType(itemType);
+        request.setLocation(location);
         request.setQuantity(quantity);
         request.setUrgency(urgency);
         request.setStatus(ShelterRequestStatus.OPEN);
@@ -65,48 +102,124 @@ public class ShelterRequestService {
         return repository.create(request);
     }
 
-    public ShelterRequest updateShelterRequest(String id, UpdateShelterRequestDto dto) {
-        String validId = Validator.requireNonBlank(id, "id", 1, Validator.MAX_ID_LENGTH);
+    public ShelterRequest updateShelterRequest(
+            String id, UpdateShelterRequestDto dto) {
+
+        String validId = Validator.requireNonBlank(
+                id, "id", 1, Validator.MAX_ID_LENGTH);
 
         String itemNeeded = dto.getItemNeeded() != null
-                ? Validator.requireNonBlank(dto.getItemNeeded(), "itemNeeded", 1, Validator.MAX_ITEM_NEEDED_LENGTH)
+                ? Validator.requireNonBlank(
+                        dto.getItemNeeded(), "itemNeeded",
+                        1, Validator.MAX_ITEM_NEEDED_LENGTH)
                 : null;
+
+        String itemType = dto.getItemType() != null
+                ? optionalItemType(dto.getItemType())
+                : null;
+
+        String location = dto.getLocation() != null
+                ? Validator.requireNonBlank(dto.getLocation(), "location", 1, 200)
+                : null;
+
         Integer quantity = dto.getQuantity() != null
-                ? Validator.requirePositiveInt(dto.getQuantity(), "quantity", 1, MAX_QUANTITY)
+                ? Validator.requirePositiveInt(
+                        dto.getQuantity(), "quantity", 1, MAX_QUANTITY)
                 : null;
+
         ShelterUrgency urgency = dto.getUrgency() != null
-                ? Validator.parseEnum(dto.getUrgency(), ShelterUrgency.class, "urgency")
+                ? Validator.parseEnum(
+                        dto.getUrgency(), ShelterUrgency.class, "urgency")
                 : null;
+
         ShelterRequestStatus status = dto.getStatus() != null
-                ? Validator.parseEnum(dto.getStatus(), ShelterRequestStatus.class, "status")
+                ? Validator.parseEnum(
+                        dto.getStatus(), ShelterRequestStatus.class, "status")
                 : null;
 
         boolean hasNotesField = dto.getNotes() != null;
         boolean clearNotes = false;
         String notes = null;
+
         if (hasNotesField) {
             String trimmed = dto.getNotes().trim();
+
             if (trimmed.isEmpty()) {
                 clearNotes = true;
             } else {
                 if (trimmed.length() > Validator.MAX_NOTES_LENGTH) {
                     throw new ValidationException(
-                            String.format("notes must not exceed %d characters.", Validator.MAX_NOTES_LENGTH));
+                            String.format(
+                                    "notes must not exceed %d characters.",
+                                    Validator.MAX_NOTES_LENGTH));
                 }
+
                 notes = trimmed;
             }
         }
 
-        if (itemNeeded == null && quantity == null && urgency == null && status == null && !hasNotesField) {
+        if (itemNeeded == null
+                && itemType == null
+                && location == null
+                && quantity == null
+                && urgency == null
+                && status == null
+                && !hasNotesField) {
+
             throw new ValidationException(
-                    "At least one updatable field (itemNeeded, quantity, urgency, status, notes) must be provided.");
+                    "At least one updatable field must be provided.");
         }
 
         String nowIso = DateTimeFormatter.ISO_INSTANT.format(clock.instant());
+
         try {
-            return repository.partialUpdate(validId, itemNeeded, quantity, urgency, status, notes, clearNotes, nowIso);
+            // Use the original method when new fields are not being updated.
+            if (itemType == null && location == null) {
+                return repository.partialUpdate(
+                        validId,
+                        itemNeeded,
+                        quantity,
+                        urgency,
+                        status,
+                        notes,
+                        clearNotes,
+                        nowIso);
+            }
+
+            // Use the extended method when itemType or location is updated.
+            return repository.partialUpdate(
+                    validId,
+                    itemNeeded,
+                    itemType,
+                    location,
+                    quantity,
+                    urgency,
+                    status,
+                    notes,
+                    clearNotes,
+                    nowIso);
+
         } catch (ConditionalCheckFailedException ex) {
-            throw new NotFoundException(ErrorCode.SHELTER_REQUEST_NOT_FOUND, "Shelter request not found.");
+            throw new NotFoundException(
+                    ErrorCode.SHELTER_REQUEST_NOT_FOUND,
+                    "Shelter request not found.");
         }
+    }
+
+    private String optionalItemType(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+
+        String normalized = value.trim();
+
+        if (!normalized.equalsIgnoreCase("Blankets")
+                && !normalized.equalsIgnoreCase("Jackets")) {
+            throw new ValidationException(
+                    "itemType must be Blankets or Jackets.");
+        }
+
+        return normalized.equalsIgnoreCase("Blankets")
+                ? "Blankets" : "Jackets";
     }
 }

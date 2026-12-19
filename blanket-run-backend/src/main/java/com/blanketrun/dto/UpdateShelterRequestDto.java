@@ -2,6 +2,8 @@ package com.blanketrun.dto;
 
 public class UpdateShelterRequestDto {
     private String itemNeeded;
+    private String itemType;
+    private String location;
     private Integer quantity;
     private String urgency;
     private String status;
@@ -10,43 +12,24 @@ public class UpdateShelterRequestDto {
     public UpdateShelterRequestDto() {
     }
 
-    public String getItemNeeded() {
-        return itemNeeded;
-    }
+    public String getItemNeeded() { return itemNeeded; }
+    public void setItemNeeded(String itemNeeded) { this.itemNeeded = itemNeeded; }
 
-    public void setItemNeeded(String itemNeeded) {
-        this.itemNeeded = itemNeeded;
-    }
+    public String getItemType() { return itemType; }
+    public void setItemType(String itemType) { this.itemType = itemType; }
 
-    public Integer getQuantity() {
-        return quantity;
-    }
+    public String getLocation() { return location; }
+    public void setLocation(String location) { this.location = location; }
 
-    public void setQuantity(Integer quantity) {
-        this.quantity = quantity;
-    }
+    public Integer getQuantity() { return quantity; }
+    public void setQuantity(Integer quantity) { this.quantity = quantity; }
 
-    public String getUrgency() {
-        return urgency;
-    }
+    public String getUrgency() { return urgency; }
+    public void setUrgency(String urgency) { this.urgency = urgency; }
 
-    public void setUrgency(String urgency) {
-        this.urgency = urgency;
-    }
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
 
-    public String getStatus() {
-        return status;
-    }
-
-    public void setStatus(String status) {
-        this.status = status;
-    }
-
-    public String getNotes() {
-        return notes;
-    }
-
-    public void setNotes(String notes) {
-        this.notes = notes;
-    }
+    public String getNotes() { return notes; }
+    public void setNotes(String notes) { this.notes = notes; }
 }
