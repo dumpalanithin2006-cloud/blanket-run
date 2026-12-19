@@ -545,11 +545,23 @@ export function mount(container) {
     `;
   }
 
-  function renderSideOnly() {
+  let lastSideSig = "";
+
+  function renderSideOnly(force = false) {
     if (destroyed) return;
+    const state = store.getState();
+    if (!state.authSession) return;
+    const nextSig = JSON.stringify([
+      state.donorName,
+      (state.donations || []).map((d) => [d.donationId, d.quantity, d.itemType, d.status]),
+      (state.stats?.collectionPoints || []).map((c) => [c.id, c.totalItems, c.updatedAt]),
+      (state.requests || []).map((r) => [r.requestId, r.status, r.quantity, r.fulfilledQuantity, r.urgency])
+    ]);
+    if (!force && nextSig === lastSideSig) return;
+    lastSideSig = nextSig;
     const sideWrap = container.querySelector(".split-layout > div:last-child");
     if (sideWrap) {
-      sideWrap.innerHTML = renderSideColumn(store.getState());
+      sideWrap.innerHTML = renderSideColumn(state);
     }
   }
 

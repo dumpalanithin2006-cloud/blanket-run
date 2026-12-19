@@ -185,7 +185,7 @@ export function mount(container) {
     const steps = ["Submitted", "Approved", "Matched", "Delivering", "Fulfilled"];
 
     return `
-      <article class="card flex-col gap-4 stagger-item">
+      <article class="card flex-col gap-4">
         <div class="flex items-start justify-between flex-wrap gap-3">
           <div>
             <div class="flex items-center flex-wrap gap-2">
@@ -457,9 +457,34 @@ export function mount(container) {
     container.innerHTML = html;
   }
 
-  function renderListOnly() {
+  let lastListSig = "";
+
+  function computeListSig(state) {
+    return JSON.stringify([
+      formState.filterShelter,
+      (state.requests || []).map((r) => [
+        r.requestId,
+        r.shelterName,
+        r.location,
+        r.itemType,
+        r.quantity,
+        r.fulfilledQuantity,
+        r.urgency,
+        r.approvalStatus,
+        r.status,
+        r.updatedAt
+      ]),
+      (state.bundles || []).map((b) => [b.bundleId, b.requestId, b.status, b.quantity, b.volunteerName])
+    ]);
+  }
+
+  function renderListOnly(force = false) {
     if (destroyed) return;
     const state = store.getState();
+    if (!state.authSession) return;
+    const nextSig = computeListSig(state);
+    if (!force && nextSig === lastListSig) return;
+    lastListSig = nextSig;
     const shelterNames = Array.from(new Set((state.requests || []).map((r) => r.shelterName)));
     const filteredReqs = (state.requests || []).filter(
       (r) => formState.filterShelter === "ALL" || r.shelterName === formState.filterShelter

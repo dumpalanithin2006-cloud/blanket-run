@@ -71,6 +71,32 @@ export function mount(container) {
   let onboardingOpen = false;
   let tickTimer = null;
   let lastHoldTotalMs = 15 * 60 * 1000;
+  let hasRenderedOnce = false;
+  let lastRenderSig = "";
+
+  function computeVolunteerSig(state) {
+    const p = state.volunteerProfile || {};
+    return JSON.stringify([
+      activeTab,
+      state.online,
+      state.loading,
+      p.volunteerName,
+      p.vehicleType,
+      p.area,
+      (state.bundles || []).map((b) => [
+        b.bundleId,
+        b.status,
+        b.quantity,
+        b.volunteerName,
+        b.holdExpiresAt,
+        b.needsReview,
+        b.previousQuantity,
+        b.newQuantity,
+        b.updatedAt
+      ]),
+      (state.requests || []).map((r) => [r.requestId, r.urgency, r.quantity, r.fulfilledQuantity, r.approvalStatus, r.status])
+    ]);
+  }
 
   function openVolunteerProfileSheet({ forced = false } = {}) {
     if (onboardingOpen) return;
@@ -252,7 +278,7 @@ export function mount(container) {
     const cardClasses = [
       "card",
       "bundle-card",
-      "stagger-item",
+      !hasRenderedOnce ? "stagger-item" : "",
       isMine ? "is-claimed-by-me" : "",
       isMine && b.needsReview ? "is-needs-review" : "",
       conflictBy ? "anim-shake" : ""
@@ -1110,9 +1136,19 @@ export function mount(container) {
   container.addEventListener("click", onClick);
   container.addEventListener("change", onChange);
   const cleanupPull = setupPullToRefresh(container, () => store.syncAll());
-  const unsub = store.subscribe(() => render());
+  const unsub = store.subscribe((state) => {
+    if (!state.authSession) return;
+    const nextSig = computeVolunteerSig(state);
+    if (nextSig !== lastRenderSig) {
+      lastRenderSig = nextSig;
+      render();
+      hasRenderedOnce = true;
+    }
+  });
 
+  lastRenderSig = computeVolunteerSig(store.getState());
   render();
+  hasRenderedOnce = true;
   if (!store.getState().volunteerProfile) {
     openVolunteerProfileSheet({ forced: true });
   }

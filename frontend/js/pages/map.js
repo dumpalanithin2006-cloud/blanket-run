@@ -286,8 +286,33 @@ export function mount(container) {
     }
   }
 
+  let lastMapSig = "";
+
+  function computeMapSig(state) {
+    const uLoc = state.userLocation || {};
+    return JSON.stringify([
+      uLoc.status,
+      uLoc.lat,
+      uLoc.lng,
+      uLoc.label,
+      uLoc.error,
+      layers,
+      (state.stats?.collectionPoints || []).map((c) => [c.id, c.totalItems, c.updatedAt]),
+      (state.requests || []).map((r) => [r.requestId, r.status, r.quantity, r.fulfilledQuantity, r.urgency]),
+      (state.bundles || []).map((b) => [b.bundleId, b.status, b.quantity])
+    ]);
+  }
+
   container.addEventListener("click", onClick);
-  const unsub = store.subscribe(render);
+  const unsub = store.subscribe((state) => {
+    if (!state.authSession) return;
+    const nextSig = computeMapSig(state);
+    if (nextSig !== lastMapSig) {
+      lastMapSig = nextSig;
+      render();
+    }
+  });
+  lastMapSig = computeMapSig(store.getState());
   render();
 
   return () => {

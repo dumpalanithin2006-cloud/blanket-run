@@ -154,6 +154,15 @@ let hasLoadedOnce = false;
 let syncInFlight = null;
 let pollTimer = null;
 let consecutiveSyncFailures = 0;
+let lastSyncedSnapshotSig = "";
+
+function computeSnapshotSig({ bundles, requests, donations, stats, auditLog, online, loading, syncError }) {
+  try {
+    return JSON.stringify([bundles, requests, donations, stats, auditLog, online, loading, syncError]);
+  } catch (_err) {
+    return String(Date.now());
+  }
+}
 
 function isOnlineNow() {
   if (getQueryParam("offline") === "1") return false;
@@ -283,14 +292,25 @@ export function loginUser({
 
   persistPrefs();
   notify();
+  syncAll({ silent: true });
   return session;
 }
 
 export function logoutUser() {
   state.authSession = null;
+  state.volunteerProfile = null;
   try {
     localStorage.removeItem(AUTH_SESSION_KEY);
     sessionStorage.removeItem(AUTH_SESSION_KEY);
+    sessionStorage.removeItem(VOLUNTEER_SESSION_KEY);
+  } catch (_err) {}
+  // Strip ?volunteer= query param so refreshing after logout doesn't silently re-authenticate
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("volunteer")) {
+      url.searchParams.delete("volunteer");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
   } catch (_err) {}
   notify();
 }
@@ -522,7 +542,12 @@ export async function syncAll({ silent = false } = {}) {
       detectDiffNotifications(prevBundles, state.bundles, prevRequests, state.requests);
       checkTwoMinuteHoldWarnings();
       hasLoadedOnce = true;
-      notify();
+
+      const nextSig = computeSnapshotSig(state);
+      if (nextSig !== lastSyncedSnapshotSig) {
+        lastSyncedSnapshotSig = nextSig;
+        notify();
+      }
     } catch (err) {
       state.loading = false;
       if (!isOnlineNow()) {
@@ -534,7 +559,12 @@ export async function syncAll({ silent = false } = {}) {
         state.online = isOnlineNow();
       }
       state.syncError = err.message || "Failed to sync data";
-      notify();
+
+      const nextSig = computeSnapshotSig(state);
+      if (nextSig !== lastSyncedSnapshotSig) {
+        lastSyncedSnapshotSig = nextSig;
+        notify();
+      }
     } finally {
       syncInFlight = null;
     }
@@ -575,6 +605,7 @@ export function startRealtimeSync() {
   if (!pollTimer) {
     const intervalMs = api.isMockMode() ? 3000 : 6000;
     pollTimer = setInterval(() => {
+      if (!state.authSession) return;
       const released = api.checkExpiredHolds();
       if (released || isOnlineNow()) {
         syncAll({ silent: true });
@@ -595,7 +626,7 @@ export function startRealtimeSync() {
       .catch(() => {});
   }
 
-  return syncAll();
+  return state.authSession ? syncAll() : Promise.resolve();
 }
 
 async function reverseGeocodeArea(lat, lng) {

@@ -201,32 +201,85 @@ function bootstrap() {
   const topShellEl = document.getElementById("top-shell");
   const globalOfflineEl = document.getElementById("global-offline-banner");
   let notifOpen = false;
+  let lastTaskbarSig = "";
+  let lastNotifSig = "";
+  let lastThemeAttr = "";
+  let redirectingToLogin = false;
+
+  function computeTaskbarSig(state, route) {
+    const availableCount = (state.bundles || []).filter((b) => b.status === "AVAILABLE").length;
+    const pendingCount = (state.requests || []).filter((r) => r.approvalStatus === "PENDING").length;
+    const userName =
+      state.role === "volunteer"
+        ? state.volunteerProfile?.volunteerName || "Ravi"
+        : state.role === "donor"
+        ? state.donorName
+        : state.role === "shelter"
+        ? state.shelterName
+        : "Ops Admin";
+    return `${route}|${state.role}|${userName}|${availableCount}|${pendingCount}`;
+  }
+
+  function computeNotifSig(state, open) {
+    const list = state.notifications || [];
+    const unread = list.filter((n) => !n.read).length;
+    const ids = list.map((n) => `${n.id}:${n.read ? 1 : 0}`).join(",");
+    return `${open ? 1 : 0}|${unread}|${ids}`;
+  }
+
+  function syncThemeIconIfChanged() {
+    const current = document.documentElement.getAttribute("data-theme") || "light";
+    if (current === lastThemeAttr) return;
+    lastThemeAttr = current;
+    renderThemeIcon();
+  }
 
   function syncShell(state) {
     const authed = Boolean(state.authSession);
     const route = getCurrentRoute();
 
     if (globalOfflineEl) {
-      globalOfflineEl.hidden = state.online;
+      globalOfflineEl.hidden = !authed || state.online;
     }
     if (topShellEl) {
-      topShellEl.classList.toggle("is-auth-locked", !authed && route === "login");
+      topShellEl.classList.toggle("is-auth-locked", !authed);
     }
 
-    if (!authed && route !== "login") {
-      renderThemeIcon();
-      navigate("login");
+    if (!authed) {
+      notifOpen = false;
+      const overlayRoot = document.getElementById("overlay-root");
+      if (overlayRoot && overlayRoot.children.length > 0) {
+        overlayRoot.innerHTML = "";
+      }
+      const nextNotifSig = computeNotifSig(state, false);
+      if (nextNotifSig !== lastNotifSig) {
+        lastNotifSig = nextNotifSig;
+        renderNotifications(state, false);
+      }
+      syncThemeIconIfChanged();
+      if (route !== "login" && !redirectingToLogin) {
+        redirectingToLogin = true;
+        try {
+          navigate("login", { replace: true });
+        } finally {
+          redirectingToLogin = false;
+        }
+      }
       return;
     }
 
-    if (authed) {
+    const nextTaskbarSig = computeTaskbarSig(state, route);
+    if (nextTaskbarSig !== lastTaskbarSig) {
+      lastTaskbarSig = nextTaskbarSig;
       renderTopTaskbar(state, route);
-      renderNotifications(state, notifOpen);
-    } else {
-      notifOpen = false;
-      renderNotifications(state, false);
     }
-    renderThemeIcon();
+
+    const nextNotifSig = computeNotifSig(state, notifOpen);
+    if (nextNotifSig !== lastNotifSig) {
+      lastNotifSig = nextNotifSig;
+      renderNotifications(state, notifOpen);
+    }
+    syncThemeIconIfChanged();
   }
 
   document.getElementById("topbar-role-select")?.addEventListener("change", (e) => {
@@ -238,8 +291,9 @@ function bootstrap() {
   });
 
   document.getElementById("topbar-logout-btn")?.addEventListener("click", () => {
+    lastTaskbarSig = "";
     store.logoutUser();
-    navigate("login");
+    navigate("login", { replace: true });
   });
 
   document.getElementById("theme-toggle-btn")?.addEventListener("click", () => {

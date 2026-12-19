@@ -382,6 +382,15 @@
   .topbar {
     padding: 8px var(--space-4);
     min-height: 56px;
+    gap: 8px;
+  }
+  .topbar-actions {
+    gap: 4px;
+  }
+  .topbar-actions .btn-icon {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
   }
   .top-tab {
     min-height: 44px;
@@ -396,12 +405,14 @@
     display: none;
   }
   .topbar-user-pill {
-    padding: 4px;
+    padding: 3px;
+    min-height: 36px;
   }
   .topbar-role-select {
-    max-width: 112px;
-    padding: 0 8px;
-    font-size: 0.8rem;
+    max-width: 96px;
+    padding: 0 6px;
+    min-height: 36px;
+    font-size: 0.78rem;
   }
   .page-viewport {
     padding: var(--space-4);

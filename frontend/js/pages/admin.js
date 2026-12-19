@@ -888,11 +888,36 @@ export function mount(container) {
     }
   }
 
+  let lastAdminSig = "";
+
+  function computeAdminSig(state) {
+    return JSON.stringify([
+      tableTab,
+      searchQuery,
+      statusFilter,
+      sortCol,
+      sortDir,
+      currentPage,
+      state.stats,
+      (state.requests || []).map((r) => [r.requestId, r.approvalStatus, r.status, r.quantity, r.fulfilledQuantity, r.urgency, r.updatedAt]),
+      (state.bundles || []).map((b) => [b.bundleId, b.status, b.quantity, b.volunteerName, b.updatedAt]),
+      (state.donations || []).map((d) => [d.donationId, d.quantity]),
+      (state.auditLog || []).slice(0, 12).map((a) => [a.id, a.timestamp])
+    ]);
+  }
+
   container.addEventListener("click", onClick);
   container.addEventListener("input", onInput);
-  const unsub = store.subscribe(() => {
-    if (!demoBusy) render();
+  const unsub = store.subscribe((state) => {
+    if (demoBusy || !state.authSession) return;
+    if (document.activeElement && document.activeElement.matches("[data-table-search]")) return;
+    const nextSig = computeAdminSig(state);
+    if (nextSig !== lastAdminSig) {
+      lastAdminSig = nextSig;
+      render();
+    }
   });
+  lastAdminSig = computeAdminSig(store.getState());
   render();
 
   return () => {

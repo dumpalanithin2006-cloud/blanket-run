@@ -478,8 +478,38 @@ export function mount(container) {
     }
   }
 
+  let lastHomeSig = "";
+
+  function computeHomeSig(s) {
+    const st = s.stats || {};
+    const uLoc = s.userLocation || {};
+    return JSON.stringify([
+      st.blanketsDonated,
+      st.jacketsDonated,
+      st.deliveriesDone,
+      st.openRequests,
+      st.activeVolunteers,
+      (s.auditLog || []).slice(0, 5).map((a) => [a.id, a.message, a.timestamp]),
+      uLoc.status,
+      uLoc.lat,
+      uLoc.lng,
+      uLoc.label,
+      (st.collectionPoints || []).map((c) => [c.id, c.totalItems]),
+      (s.requests || []).length,
+      (s.bundles || []).length
+    ]);
+  }
+
   container.addEventListener("click", onClick);
-  const unsub = store.subscribe(updateView);
+  const unsub = store.subscribe((s) => {
+    if (!s.authSession) return;
+    const nextSig = computeHomeSig(s);
+    if (nextSig !== lastHomeSig) {
+      lastHomeSig = nextSig;
+      updateView(s);
+    }
+  });
+  lastHomeSig = computeHomeSig(store.getState());
   updateView(store.getState());
 
   return () => {

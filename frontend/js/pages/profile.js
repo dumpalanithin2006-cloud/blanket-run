@@ -200,9 +200,10 @@ export function mount(container) {
 
   async function onClick(e) {
     if (e.target.closest("[data-logout-btn]")) {
+      destroyed = true;
       store.logoutUser();
       toast({ title: "Signed out", message: "Please log in to continue.", type: "info" });
-      navigate("login");
+      navigate("login", { replace: true });
       return;
     }
 
@@ -294,10 +295,40 @@ export function mount(container) {
     }
   }
 
+  function computeProfileSig(state) {
+    const vol = state.volunteerProfile || {};
+    const auth = state.authSession || {};
+    return JSON.stringify([
+      auth.userId,
+      auth.name,
+      auth.phone,
+      auth.email,
+      state.role,
+      vol.volunteerName,
+      vol.phone,
+      vol.area,
+      vol.vehicleType,
+      state.donorName,
+      state.theme,
+      state.reducedMotion,
+      state.language
+    ]);
+  }
+
+  let lastProfileSig = "";
+
   container.addEventListener("click", onClick);
   container.addEventListener("submit", onSubmit);
   container.addEventListener("change", onChange);
-  const unsub = store.subscribe(render);
+  const unsub = store.subscribe((state) => {
+    if (!state.authSession) return;
+    const nextSig = computeProfileSig(state);
+    if (nextSig !== lastProfileSig) {
+      lastProfileSig = nextSig;
+      render();
+    }
+  });
+  lastProfileSig = computeProfileSig(store.getState());
   render();
 
   return () => {
