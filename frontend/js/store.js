@@ -242,25 +242,32 @@ export function isAuthenticated() {
 }
 
 export function loginUser({
+  userId = "",
   role = "volunteer",
   name = "Ravi",
   phone = "",
   email = "",
+  maskedContact = "",
   area = "RS Puram, Coimbatore",
   vehicleType = "Car",
-  shelterName = ""
+  shelterName = "",
+  token = "",
+  tokenExpiresAt = 0
 } = {}) {
   const validRole = ["donor", "shelter", "volunteer", "admin"].includes(role) ? role : "volunteer";
   const cleanName = (name || "").trim() || (validRole === "shelter" ? "Anbu Shelter" : "Ravi");
   const session = {
-    userId: uuid(),
+    userId: userId || uuid(),
     role: validRole,
     name: cleanName,
     phone: (phone || "").trim(),
     email: (email || "").trim(),
+    maskedContact: maskedContact || "",
     area: (area || "").trim() || "RS Puram, Coimbatore",
     vehicleType: vehicleType || "Car",
     shelterName: (shelterName || cleanName).trim(),
+    token: token || "",
+    tokenExpiresAt: Number(tokenExpiresAt || 0),
     signedInAt: Date.now()
   };
 
@@ -576,7 +583,8 @@ export async function syncAll({ silent = false } = {}) {
 export function startRealtimeSync() {
   api.registerContextProviders({
     getGeo: () => state.userLocation,
-    getVolunteerName: () => state.volunteerProfile?.volunteerName || "Ravi"
+    getVolunteerName: () => state.volunteerProfile?.volunteerName || "Ravi",
+    getAuthToken: () => state.authSession?.token || ""
   });
   applyTheme();
 

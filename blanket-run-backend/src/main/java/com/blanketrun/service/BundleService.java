@@ -90,6 +90,13 @@ public class BundleService {
         try {
             claimed = bundleRepository.claimBundleAtomic(validBundleId, volunteerName, nowMs, holdExpiresAtMs);
         } catch (ConditionalCheckFailedException ex) {
+            Optional<String> concurrentIdempotent = idempotencyRepository.findPayload(token);
+            if (concurrentIdempotent.isPresent()) {
+                try {
+                    return JsonUtil.fromJson(concurrentIdempotent.get(), BundleClaimResponseDto.class);
+                } catch (Exception ignored) {
+                }
+            }
             Bundle current = bundleRepository.findById(validBundleId)
                     .orElseThrow(() -> new NotFoundException(ErrorCode.BUNDLE_NOT_FOUND, "Bundle not found"));
             String claimedBy = current.getVolunteerName() != null ? current.getVolunteerName() : "Another volunteer";

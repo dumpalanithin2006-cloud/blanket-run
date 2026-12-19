@@ -16,11 +16,13 @@ const MAX_IDEMPOTENT_RETRIES = 3;
 
 let geoProvider = () => null;
 let volunteerNameProvider = () => "Ravi";
+let authTokenProvider = () => "";
 const localJavaDonations = [];
 
-export function registerContextProviders({ getGeo, getVolunteerName }) {
+export function registerContextProviders({ getGeo, getVolunteerName, getAuthToken }) {
   if (typeof getGeo === "function") geoProvider = getGeo;
   if (typeof getVolunteerName === "function") volunteerNameProvider = getVolunteerName;
+  if (typeof getAuthToken === "function") authTokenProvider = getAuthToken;
 }
 
 function isOfflineForced() {
@@ -58,6 +60,10 @@ async function fetchWithTimeout(path, options = {}) {
     const reqHeaders = { ...(options.headers || {}) };
     if (options.body !== undefined && !reqHeaders["Content-Type"]) {
       reqHeaders["Content-Type"] = "application/json";
+    }
+    const bearer = authTokenProvider();
+    if (bearer && !options.skipAuth && !reqHeaders.Authorization) {
+      reqHeaders.Authorization = `Bearer ${bearer}`;
     }
     const fetchOpts = {
       method: options.method || "GET",
@@ -457,6 +463,24 @@ export async function getAuditLog() {
   if (USE_MOCK) return mockBackend.getAuditLog();
   if (API_MODE === "java-aws") return [];
   return requestJson("/audit");
+}
+
+export async function requestOtp(payload) {
+  if (USE_MOCK) return mockBackend.requestOtp(payload);
+  return requestJson("/auth/request-otp", {
+    method: "POST",
+    body: payload,
+    skipAuth: true
+  });
+}
+
+export async function verifyOtp(payload) {
+  if (USE_MOCK) return mockBackend.verifyOtp(payload);
+  return requestJson("/auth/verify-otp", {
+    method: "POST",
+    body: payload,
+    skipAuth: true
+  });
 }
 
 export async function pingBackend() {

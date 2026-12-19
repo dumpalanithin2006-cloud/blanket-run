@@ -8,6 +8,8 @@ $DonationsTable = if ($env:DONATIONS_TABLE) { $env:DONATIONS_TABLE } else { "bla
 $BundlesTable = if ($env:BUNDLES_TABLE) { $env:BUNDLES_TABLE } else { "blanket-run-bundles" }
 $AuditTable = if ($env:AUDIT_TABLE) { $env:AUDIT_TABLE } else { "blanket-run-audit" }
 $IdempotencyTable = if ($env:IDEMPOTENCY_TABLE) { $env:IDEMPOTENCY_TABLE } else { "blanket-run-idempotency" }
+$AuthChallengesTable = if ($env:AUTH_CHALLENGES_TABLE) { $env:AUTH_CHALLENGES_TABLE } else { "blanket-run-auth-challenges" }
+$AuthSessionsTable = if ($env:AUTH_SESSIONS_TABLE) { $env:AUTH_SESSIONS_TABLE } else { "blanket-run-auth-sessions" }
 
 if (-not $env:AWS_ACCESS_KEY_ID) { $env:AWS_ACCESS_KEY_ID = "local" }
 if (-not $env:AWS_SECRET_ACCESS_KEY) { $env:AWS_SECRET_ACCESS_KEY = "local" }
@@ -47,5 +49,7 @@ Ensure-Table -TableName $DonationsTable -PkName "donationId"
 Ensure-Table -TableName $BundlesTable -PkName "bundleId"
 Ensure-Table -TableName $AuditTable -PkName "id"
 Ensure-Table -TableName $IdempotencyTable -PkName "token"
+Ensure-Table -TableName $AuthChallengesTable -PkName "contactKey"
+Ensure-Table -TableName $AuthSessionsTable -PkName "tokenHash"
 
-Write-Host "All local tables ready."
+Write-Host "All 8 local tables ready."

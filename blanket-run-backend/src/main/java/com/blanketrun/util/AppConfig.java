@@ -32,6 +32,26 @@ public final class AppConfig {
         return getEnvOrDefault("IDEMPOTENCY_TABLE", "blanket-run-idempotency");
     }
 
+    public static String getAuthChallengesTable() {
+        return getEnvOrDefault("AUTH_CHALLENGES_TABLE", "blanket-run-auth-challenges");
+    }
+
+    public static String getAuthSessionsTable() {
+        return getEnvOrDefault("AUTH_SESSIONS_TABLE", "blanket-run-auth-sessions");
+    }
+
+    public static String getOtpDeliveryMode() {
+        return getEnvOrDefault("OTP_DELIVERY_MODE", "demo").toLowerCase();
+    }
+
+    public static String getOtpFromEmail() {
+        return getEnvOrDefault("OTP_FROM_EMAIL", "");
+    }
+
+    public static boolean isRequireAuth() {
+        return "true".equalsIgnoreCase(getEnvOrDefault("REQUIRE_AUTH", "false"));
+    }
+
     public static long getClaimTtlSeconds() {
         String raw = System.getenv("CLAIM_TTL_SECONDS");
         if (raw == null || raw.isBlank()) {

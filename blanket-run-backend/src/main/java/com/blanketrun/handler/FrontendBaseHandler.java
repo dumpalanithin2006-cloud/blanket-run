@@ -8,17 +8,56 @@ import com.blanketrun.dto.FrontendErrorResponse;
 import com.blanketrun.exception.ApiException;
 import com.blanketrun.exception.ConflictException;
 import com.blanketrun.exception.ErrorCode;
+import com.blanketrun.repository.AuditRepository;
+import com.blanketrun.repository.AuthRepository;
+import com.blanketrun.service.AuditService;
+import com.blanketrun.service.AuthService;
+import com.blanketrun.service.AuthTokenVerifier;
+import com.blanketrun.service.AwsOtpDeliveryService;
+import com.blanketrun.util.AppConfig;
+import com.blanketrun.util.ClockProvider;
+import com.blanketrun.util.DynamoClientFactory;
 import com.blanketrun.util.ResponseBuilder;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+
+import java.util.Map;
 
 public abstract class FrontendBaseHandler implements RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> {
     private static final Logger LOG = LogManager.getLogger(FrontendBaseHandler.class);
 
     protected final ResponseBuilder responseBuilder;
+    private final AuthTokenVerifier tokenVerifier;
+    private final boolean enforceAuth;
 
     protected FrontendBaseHandler(ResponseBuilder responseBuilder) {
+        this(responseBuilder, defaultTokenVerifier(), AppConfig.isRequireAuth());
+    }
+
+    protected FrontendBaseHandler(ResponseBuilder responseBuilder, AuthTokenVerifier tokenVerifier, boolean enforceAuth) {
         this.responseBuilder = responseBuilder;
+        this.tokenVerifier = tokenVerifier;
+        this.enforceAuth = enforceAuth;
+    }
+
+    private static AuthTokenVerifier defaultTokenVerifier() {
+        return authHeader -> Holder.DEFAULT_AUTH_SERVICE.verifyBearerToken(authHeader);
+    }
+
+    private static final class Holder {
+        private static final AuthService DEFAULT_AUTH_SERVICE = buildAuthService();
+
+        private static AuthService buildAuthService() {
+            var client = DynamoClientFactory.getClient();
+            var clock = ClockProvider.systemUtc();
+            return new AuthService(
+                    new AuthRepository(client, AppConfig.getAuthChallengesTable(), AppConfig.getAuthSessionsTable()),
+                    new AwsOtpDeliveryService(),
+                    new AuditService(new AuditRepository(client, AppConfig.getAuditTable()), clock),
+                    clock,
+                    AppConfig.getOtpDeliveryMode()
+            );
+        }
     }
 
     @Override
@@ -38,6 +77,15 @@ public abstract class FrontendBaseHandler implements RequestHandler<APIGatewayPr
         }
 
         try {
+            if (requiresAuth(method, path)) {
+                String authHeader = extractAuthorizationHeader(req.getHeaders());
+                if (enforceAuth || (authHeader != null && !authHeader.isBlank())) {
+                    if (tokenVerifier != null) {
+                        tokenVerifier.verify(authHeader);
+                    }
+                }
+            }
+
             APIGatewayProxyResponseEvent response = process(req, method, path);
             LOG.info("Frontend API succeeded requestId={} method={} path={} status={}",
                     requestId, method, path, response.getStatusCode());
@@ -64,6 +112,26 @@ public abstract class FrontendBaseHandler implements RequestHandler<APIGatewayPr
                     new FrontendErrorResponse(ErrorCode.INTERNAL_ERROR, "An unexpected internal error occurred.")
             );
         }
+    }
+
+    /**
+     * Public by default: GET endpoints and /auth/* endpoints.
+     * Protected when REQUIRE_AUTH=true (or when Authorization header is supplied): POST/PUT mutations.
+     */
+    protected boolean requiresAuth(String method, String path) {
+        return "POST".equals(method) || "PUT".equals(method);
+    }
+
+    private static String extractAuthorizationHeader(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return null;
+        }
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if ("authorization".equalsIgnoreCase(entry.getKey())) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     protected abstract APIGatewayProxyResponseEvent process(

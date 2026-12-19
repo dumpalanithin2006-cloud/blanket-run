@@ -1112,6 +1112,131 @@ export const mockBackend = {
     return clone(db.auditLog);
   },
 
+  async requestOtp(payload = {}) {
+    await simulateLatency();
+    const raw = String(payload.contact || "").trim();
+    if (!raw || raw.length < 4) {
+      const err = new Error("Phone number or email is required.");
+      err.status = 400;
+      err.code = "VALIDATION_ERROR";
+      throw err;
+    }
+
+    const contactKey = raw.includes("@")
+      ? raw.toLowerCase()
+      : raw.replace(/[\s\-()]/g, "");
+    const maskedContact = raw.includes("@")
+      ? `${raw.slice(0, 2)}***${raw.slice(raw.indexOf("@"))}`
+      : `${contactKey.slice(0, 3)}******${contactKey.slice(-4)}`;
+
+    const db = readDbRaw();
+    db.authChallenges = db.authChallenges || {};
+    const now = Date.now();
+    const existing = db.authChallenges[contactKey];
+    let windowStart = now;
+    let rateCount = 1;
+    if (existing && now - existing.rateWindowStartMs < 10 * 60 * 1000) {
+      if (existing.rateRequestCount >= 3) {
+        const err = new Error("Too many verification requests. Please wait before trying again.");
+        err.status = 429;
+        err.code = "RATE_LIMITED";
+        throw err;
+      }
+      windowStart = existing.rateWindowStartMs;
+      rateCount = existing.rateRequestCount + 1;
+    }
+
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    db.authChallenges[contactKey] = {
+      contactKey,
+      otp,
+      expiresAtMs: now + 300 * 1000,
+      attempts: 0,
+      rateWindowStartMs: windowStart,
+      rateRequestCount: rateCount,
+      role: payload.role || "volunteer",
+      name: (payload.name || "").trim() || "Member",
+      area: payload.area || "RS Puram, Coimbatore",
+      vehicleType: payload.vehicleType || "Car",
+      shelterName: payload.shelterName || ""
+    };
+    writeDbRaw(db);
+    return {
+      challengeSent: true,
+      maskedContact,
+      expiresInSeconds: 300,
+      deliveryMode: "demo",
+      demoOtp: otp
+    };
+  },
+
+  async verifyOtp(payload = {}) {
+    await simulateLatency();
+    const raw = String(payload.contact || "").trim();
+    const otp = String(payload.otp || "").trim();
+    const contactKey = raw.includes("@")
+      ? raw.toLowerCase()
+      : raw.replace(/[\s\-()]/g, "");
+
+    const db = readDbRaw();
+    db.authChallenges = db.authChallenges || {};
+    const ch = db.authChallenges[contactKey];
+    const now = Date.now();
+
+    if (!ch || now > ch.expiresAtMs || ch.attempts >= 5) {
+      if (ch) {
+        delete db.authChallenges[contactKey];
+        writeDbRaw(db);
+      }
+      const err = new Error("Invalid or expired verification code.");
+      err.status = 401;
+      err.code = "UNAUTHORIZED";
+      throw err;
+    }
+
+    if (!/^\d{6}$/.test(otp) || otp !== ch.otp) {
+      ch.attempts += 1;
+      if (ch.attempts >= 5) {
+        delete db.authChallenges[contactKey];
+      }
+      writeDbRaw(db);
+      const err = new Error("Invalid or expired verification code.");
+      err.status = 401;
+      err.code = "UNAUTHORIZED";
+      throw err;
+    }
+
+    delete db.authChallenges[contactKey];
+    const role = payload.role || ch.role || "volunteer";
+    const name = (payload.name || ch.name || "Member").trim();
+    const maskedContact = raw.includes("@")
+      ? `${raw.slice(0, 2)}***${raw.slice(raw.indexOf("@"))}`
+      : `${contactKey.slice(0, 3)}******${contactKey.slice(-4)}`;
+    const userId = `usr-${uuid().slice(0, 8)}`;
+    const token = `${uuid()}${uuid()}`.replace(/-/g, "");
+    const expiresAt = now + 24 * 60 * 60 * 1000;
+
+    appendAudit(db, "AUTH_LOGIN", name, `Signed in via 2-step OTP (${role}, ${maskedContact})`, userId);
+    writeDbRaw(db);
+    broadcastUpdate("auth_login");
+    notifyListeners("auth_login");
+
+    return {
+      token,
+      tokenType: "Bearer",
+      expiresAt,
+      user: {
+        userId,
+        role,
+        name,
+        maskedContact,
+        area: payload.area || ch.area || "RS Puram, Coimbatore",
+        vehicleType: payload.vehicleType || ch.vehicleType || "Car",
+        shelterName: payload.shelterName || ch.shelterName || name
+      }
+    };
+  },
+
   // ---- DEMO TOOLS ----
   async resetDemoData() {
     await simulateLatency();

@@ -27,7 +27,20 @@ replay_pid*
 blanket-run-backend/.aws-sam/
 
 # Maven build output
+target/
 blanket-run-backend/target/
+
+# Node & frontend dependencies
+node_modules/
+frontend/node_modules/
+
+# Environment & credentials (never commit secrets)
+.env
+.env.*
+*.pem
+*.key
+*credentials*
+aws-credentials*
 
 # Local environment configuration
 blanket-run-backend/env.json

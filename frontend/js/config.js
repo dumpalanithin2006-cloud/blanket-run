@@ -10,6 +10,6 @@
  * and set API_BASE_URL to the ApiUrl output from `sam deploy` (no trailing slash).
  */
 
-export const API_MODE = "live";
+export const API_MODE = "mock";
 export const USE_MOCK = API_MODE === "mock";
 export const API_BASE_URL = "http://127.0.0.1:3000";

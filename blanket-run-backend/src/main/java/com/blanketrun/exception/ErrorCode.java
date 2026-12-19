@@ -12,6 +12,8 @@ public final class ErrorCode {
     public static final String REQUEST_NOT_FOUND = "REQUEST_NOT_FOUND";
     public static final String CLAIM_EXPIRED = "CLAIM_EXPIRED";
     public static final String INVALID_STATE = "INVALID_STATE";
+    public static final String UNAUTHORIZED = "UNAUTHORIZED";
+    public static final String RATE_LIMITED = "RATE_LIMITED";
     public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
 
     private ErrorCode() {

@@ -24,6 +24,24 @@ Parameters:
       - WARN
       - ERROR
     Description: Application log level
+  OtpDeliveryMode:
+    Type: String
+    Default: demo
+    AllowedValues:
+      - demo
+      - sns_ses
+    Description: OTP delivery mode (demo returns demoOtp for hackathon UI; sns_ses sends via SES/SNS)
+  OtpFromEmail:
+    Type: String
+    Default: ''
+    Description: Verified SES sender email address when OtpDeliveryMode is sns_ses
+  RequireAuth:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Enforce Authorization Bearer session tokens on protected POST/PUT endpoints
 
 Globals:
   Function:
@@ -44,6 +62,11 @@ Globals:
         BUNDLES_TABLE: !Ref BundlesTable
         AUDIT_TABLE: !Ref AuditTable
         IDEMPOTENCY_TABLE: !Ref IdempotencyTable
+        AUTH_CHALLENGES_TABLE: !Ref AuthChallengesTable
+        AUTH_SESSIONS_TABLE: !Ref AuthSessionsTable
+        OTP_DELIVERY_MODE: !Ref OtpDeliveryMode
+        OTP_FROM_EMAIL: !Ref OtpFromEmail
+        REQUIRE_AUTH: !Ref RequireAuth
         CLAIM_TTL_SECONDS: !Ref ClaimTtlSeconds
         ALLOWED_ORIGIN: !Ref AllowedOrigin
         LOG_LEVEL: !Ref LogLevel
@@ -86,6 +109,8 @@ Resources:
       KeySchema:
         - AttributeName: id
           KeyType: HASH
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
 
   DonationsTable:
     Type: AWS::DynamoDB::Table
@@ -134,6 +159,36 @@ Resources:
       KeySchema:
         - AttributeName: token
           KeyType: HASH
+
+  AuthChallengesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-auth-challenges'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: contactKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: contactKey
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttlEpochSec
+        Enabled: true
+
+  AuthSessionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-auth-sessions'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: tokenHash
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tokenHash
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttlEpochSec
+        Enabled: true
 
   # =====================================================
   # Lambda Functions & Log Groups
@@ -363,6 +418,7 @@ Resources:
                 - !GetAtt BundlesTable.Arn
                 - !GetAtt ShelterRequestsTable.Arn
                 - !GetAtt AuditTable.Arn
+                - !GetAtt AuthSessionsTable.Arn
       Events:
         GetDonations:
           Type: Api
@@ -401,6 +457,7 @@ Resources:
                 - !GetAtt ShelterRequestsTable.Arn
                 - !GetAtt BundlesTable.Arn
                 - !GetAtt AuditTable.Arn
+                - !GetAtt AuthSessionsTable.Arn
       Events:
         GetRequests:
           Type: Api
@@ -452,6 +509,7 @@ Resources:
                 - !GetAtt ShelterRequestsTable.Arn
                 - !GetAtt IdempotencyTable.Arn
                 - !GetAtt AuditTable.Arn
+                - !GetAtt AuthSessionsTable.Arn
       Events:
         GetBundles:
           Type: Api
@@ -558,6 +616,79 @@ Resources:
       LogGroupName: !Sub '/aws/lambda/${AuditFunction}'
       RetentionInDays: 14
 
+  AuthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.AuthHandler::handleRequest
+      Description: 2-step OTP request and verification with Bearer session issuance
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+              Resource:
+                - !GetAtt AuthChallengesTable.Arn
+                - !GetAtt AuthSessionsTable.Arn
+                - !GetAtt AuditTable.Arn
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+                - sns:Publish
+              Resource: '*'
+      Events:
+        RequestOtp:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /auth/request-otp
+            Method: POST
+        VerifyOtp:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BlanketRunApi
+            Path: /auth/verify-otp
+            Method: POST
+
+  AuthLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AuthFunction}'
+      RetentionInDays: 14
+
+  ShelterRequestStreamFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: com.blanketrun.handler.ShelterRequestStreamHandler::handleRequest
+      Description: DynamoDB Streams handler flagging claimed bundles NeedsReview on shelter request edits
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+                - dynamodb:UpdateItem
+                - dynamodb:PutItem
+              Resource:
+                - !GetAtt BundlesTable.Arn
+                - !GetAtt AuditTable.Arn
+      Events:
+        ShelterRequestChanges:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt ShelterRequestsTable.StreamArn
+            StartingPosition: LATEST
+            BatchSize: 10
+
+  ShelterRequestStreamLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${ShelterRequestStreamFunction}'
+      RetentionInDays: 14
+
 Outputs:
   ApiUrl:
     Description: Base URL of the Blanket Run REST API
@@ -580,3 +711,9 @@ Outputs:
   IdempotencyTableName:
     Description: DynamoDB table name for Claim Idempotency Tokens
     Value: !Ref IdempotencyTable
+  AuthChallengesTableName:
+    Description: DynamoDB table name for OTP challenges
+    Value: !Ref AuthChallengesTable
+  AuthSessionsTableName:
+    Description: DynamoDB table name for Bearer auth sessions
+    Value: !Ref AuthSessionsTable
