@@ -64,6 +64,17 @@
   box-shadow: var(--shadow-xs);
 }
 
+.top-shell.is-auth-locked .top-taskbar-inline,
+.top-shell.is-auth-locked .top-taskbar-mobile,
+.top-shell.is-auth-locked .topbar-donate-cta,
+.top-shell.is-auth-locked .topbar-role-select,
+.top-shell.is-auth-locked #cmd-palette-btn,
+.top-shell.is-auth-locked .notif-wrap,
+.top-shell.is-auth-locked .topbar-user-pill,
+.top-shell.is-auth-locked #topbar-logout-btn {
+  display: none !important;
+}
+
 @supports (backdrop-filter: blur(16px)) {
   .top-shell {
     backdrop-filter: blur(16px);
